@@ -13,13 +13,13 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from vault import Vault, VaultError, safe_name
 from vault2 import ChunkVault, vault_type
-from transfers import migrate_legacy, create_snapshot
+from transfers import migrate_legacy, create_snapshot, copy_encrypted_folder
 from drive import DriveError, authorize
 from operations import Task
 from recovery import create_kit, recover_copy
 from session_guard import SessionGuard
 
-VERSION = "0.8.2-alpha"
+VERSION = "0.8.3-alpha"
 STRINGS = {
     "title": ("Prywatny pulpit", "Private desktop"),
     "make_recovery": ("Klucz awaryjny", "Recovery kit"),
@@ -96,6 +96,9 @@ STRINGS = {
     "export": ("Eksportuj plik", "Export file"),
     "folder": ("Dodaj folder", "Import folder"),
     "portable_import": ("Dodaj pakiet Portable", "Import Portable package"),
+    "encrypted_folder": ("Szyfrowana kopia folderu", "Encrypted folder copy"),
+    "encrypted_folder_notice": ("Utworzyć osobny sejf z folderem {label} ({count} plików)? Potrzebne będzie obecne hasło oraz inne, nowe hasło dla kopii. Oryginał pozostanie bez zmian.", "Create a separate vault with folder {label} ({count} files)? You need the current password and a different new password for the copy. Original remains unchanged."),
+    "encrypted_folder_done": ("Nowy, niezależny sejf zweryfikowany i zapisany. Zachowaj jego osobne hasło.", "New independent vault verified and saved. Keep its separate password."),
     "relocate": ("Zmień nazwę / przenieś", "Rename / move"),
     "relocate_prompt": ("Podaj nową ścieżkę w sejfie, np. Dokumenty/plik.pdf. Używaj ukośnika /.", "Enter the new vault path, e.g. Documents/file.pdf. Use / as the separator."),
     "remove_folder": ("Usuń cały folder", "Remove entire folder"),
@@ -370,6 +373,7 @@ class App:
             actions.pack(fill="x",pady=(0,8))
             self.button(actions,self.t("relocate"),self.relocate_selected).pack(side="left",padx=(0,6))
             self.button(actions,self.t("remove_folder"),self.remove_selected_folder).pack(side="left")
+            self.button(content,self.t("encrypted_folder"),self.encrypted_folder).pack(anchor="w",pady=(0,8))
         table = tk.Frame(content, bg="#101c2a")
         table.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(table, columns=("name", "kind"), show="headings", selectmode="browse")
@@ -670,6 +674,28 @@ class App:
         if parent and self.vault is v:
             self.start_job(lambda:v.export_folder(ident,parent),lambda target:self.info("success","\n"+str(target)))
 
+    def encrypted_folder(self):
+        v, ident = self.vault, self.selected()
+        if not isinstance(v, ChunkVault):
+            raise VaultError("legacy")
+        label, ids = v.folder_members(ident)
+        if not messagebox.askyesno("Paker Safe",self.t("encrypted_folder_notice").format(label=label,count=len(ids)),parent=self.root) or self.vault is not v:
+            return
+        old = simpledialog.askstring("Paker Safe",self.t("current_password"),show="*",parent=self.root)
+        if old is None or self.vault is not v:
+            return
+        new = simpledialog.askstring("Paker Safe",self.t("new_password"),show="*",parent=self.root)
+        if new is None or self.vault is not v:
+            return
+        repeat = simpledialog.askstring("Paker Safe",self.t("repeat"),show="*",parent=self.root)
+        if repeat is None or self.vault is not v:
+            return
+        if new != repeat:
+            raise VaultError("mismatch")
+        target = filedialog.asksaveasfilename(parent=self.root,defaultextension=".psafe2",filetypes=[("Paker Safe 2","*.psafe2")])
+        if target and self.vault is v:
+            self.start_job(lambda:copy_encrypted_folder(v,ident,target,old,new),lambda p:self.info("encrypted_folder_done","\n"+str(p)))
+
     def export_tree(self):
         v = self.vault
         if not isinstance(v, ChunkVault):
@@ -836,6 +862,14 @@ def smoke_test():
                 exported = app.vault.export_folder(entries[0], directory)
                 if (exported / "DemoPackage" / "profile.ini").read_bytes() != b"synthetic profile" or (exported / "demo.txt").exists():
                     raise RuntimeError("portable scope smoke")
+                copied = copy_encrypted_folder(app.vault,entries[0],directory/"package.psafe2",password,"different synthetic package password")
+                check_copy = ChunkVault.open(copied,"different synthetic package password")
+                try:
+                    if len(check_copy.items) != 2 or any(e["folder"][0] != "DemoPackage" for e in check_copy.items.values()):
+                        raise RuntimeError("encrypted copy scope smoke")
+                    check_copy.verify()
+                finally:
+                    check_copy.close()
                 if not app.vault.relocate_file(ident,"Documents/moved.txt"):
                     raise RuntimeError("relocation smoke")
                 if app.vault.remove_folder(entries[0]) != 2 or ident not in app.vault.items:

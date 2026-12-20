@@ -1,5 +1,5 @@
 # Paker Safe – Private Desktop
-**0.8.2-alpha – experimental source preview / eksperymentalna wersja źródłowa.**
+**0.8.3-alpha – experimental source preview / eksperymentalna wersja źródłowa.**
 
 PL | Prywatny pulpit z lokalnym szyfrowanym sejfem. Nie jest piaskownicą ani maszyną wirtualną. Nie przechowuj jedynej kopii ważnych plików. Brak audytu zewnętrznego i interaktywnych testów Windows.
 
@@ -88,3 +88,9 @@ EN: Choose **Import Portable package** and select a trusted EXE-containing folde
 PL: Wybierz plik i **Zmień nazwę / przenieś**, a następnie wpisz ścieżkę względną wewnątrz sejfu, np. Dokumenty/2026/faktura.pdf. Identyfikator pliku i jego zaszyfrowane fragmenty pozostają niezmienione; zmienia się wyłącznie szyfrowany manifest. Kolizje nazw i ścieżki nieprzenośne są odrzucane. **Usuń cały folder** usuwa wszystkie pliki wybranego folderu najwyższego poziomu po wyraźnym potwierdzeniu nazwy i liczby plików, w jednej transakcji. Nie usuwa oryginałów poza sejfem ani kopii zapasowych. Nie jest to bezpieczne nadpisanie dysku. Wymaga PSafe2.
 
 EN: Select a file and **Rename / move** using a relative vault path. The file ID and encrypted chunks remain unchanged; only the authenticated encrypted manifest changes. Collisions and invalid paths are rejected. **Remove entire folder** deletes all files in the selected top-level folder after confirming its name and file count, in one transaction. Host originals and backups remain; this is not physical secure erasure. PSafe2 only.
+
+## 0.8.3-alpha: encrypted folder copy / szyfrowana kopia folderu
+
+PL: Wybierz plik z folderu najwyższego poziomu, kliknij **Szyfrowana kopia folderu**, podaj obecne hasło, inne nowe hasło (minimum 12 znaków) i nową ścieżkę .psafe2. Program tworzy osobny sejf zawierający wyłącznie ten folder, z niezależnym identyfikatorem i kluczem. Sprawdza integralność źródła, ponownie szyfruje fragmenty w pamięci, sprawdza odzyskane wartości w kopii i nie nadpisuje istniejących plików. Nowy sejf można otworzyć na innym komputerze; nie jest to synchronizacja ani automatyczny import profilu przeglądarki. Zachowaj osobne hasło i kopie zapasowe. Oryginał pozostaje bez zmian.
+
+EN: Select a file in a top-level folder and choose **Encrypted folder copy**. Enter the current password and a different new password (at least 12 characters), and choose a new .psafe2 file. Only that folder is copied to an independent vault. The source is authenticated, chunks re-encrypted in memory, and the copy verified before non-overwriting publication. It can be opened on another computer; this is not browser-profile automation or synchronization. Keep its separate password and backups.

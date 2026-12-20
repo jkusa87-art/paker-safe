@@ -356,3 +356,6 @@ Previous 0.8.0-alpha remote run 50621901449 passed all 87 Windows tests (includi
 
 ## 0.8.2-alpha — organization
 Previous 0.8.1-alpha remote run 50622851365 passed 95 Windows tests, Ubuntu, packaged smoke and publication; downloaded artifact and checksum verified. Local regression for 0.8.2-alpha: 105 tests run, 104 passed, 1 Windows-only test skipped (50.515 s), plus one separately executed UI cancellation/confirmation test passed, 106 distinct tests total. New tests cover stable file ID and unchanged ciphertext, reopened location, invalid path/collision checks, existing duplicate repair, no-op, transactional cancellation, scoped deletion, old case ambiguity and confirmation behavior. Python compile and YAML parse passed. GitHub Windows build and extended packaged smoke pending.
+
+## 0.8.3-alpha — encrypted folder copy
+Previous remote run 50626699745: 106 Windows tests, Ubuntu, packaged smoke and publication all passed; downloaded artifact and checksum verified. Local regression: 112 tests run, 111 passed, 1 Windows-only test skipped (92.944 s); all six new copy tests passed, including independent IDs/key, exact file content and scope, source preservation, no overwrite, incorrect/reused/short password, corrupt source and cancellation cleanup. Python compile and YAML parse passed. Windows build, packaged copy smoke and prerelease publication pending.

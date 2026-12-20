@@ -117,3 +117,75 @@ def create_snapshot(vault, folder, password):
         checkpoint("publishing")
         os.link(path,target)
     return target
+
+
+def copy_encrypted_folder(vault, ident, target, password, new_password):
+    """Create a separate PSafe2 containing only the selected top-level folder.
+
+    Source stays untouched; new vault ID, file IDs, salt and key are independent.
+    No plaintext file staging, no cloud or automatic executable launch.
+    """
+    from contextlib import closing
+    import hashlib
+
+    if not isinstance(vault, ChunkVault):
+        raise VaultError("legacy")
+    _authenticate(vault,password)
+    if len(new_password) < 12:
+        raise VaultError("password_length")
+    if password == new_password:
+        raise VaultError("same_password")
+    target = Path(target)
+    if target.suffix.lower() != ".psafe2":
+        raise VaultError("format")
+    if target.exists():
+        raise FileExistsError(target)
+    _, ids = vault.folder_members(ident)
+    paths, dirs = set(), {}
+    for member in ids:
+        entry = vault.items[member]
+        vault._validate_export_path((*entry["folder"],entry["name"]),paths,dirs)
+    vault.verify()
+    with tempfile.TemporaryDirectory(prefix=".paker-folder-copy-",dir=target.parent) as stage:
+        staged = Path(stage)/"folder.psafe2"
+        new = ChunkVault.create(staged,new_password)
+        expected, hashes = {}, {}
+        try:
+            with new.db:
+                new.db.execute("BEGIN IMMEDIATE")
+                for member in ids:
+                    entry = vault.items[member]
+                    new_ident = uuid.uuid4().hex
+                    expected[new_ident] = {**entry,"folder":list(entry["folder"])}
+                    digest = hashlib.sha256()
+                    with closing(vault._chunks(member,entry)) as chunks:
+                        for seq, plain in chunks:
+                            checkpoint("encrypting",len(plain))
+                            digest.update(plain)
+                            new.db.execute("INSERT INTO chunks VALUES (?,?,?)",
+                                           (new_ident,seq,seal(new.key,plain,chunk_aad(new.vid,new_ident,seq))))
+                    hashes[new_ident] = digest.digest()
+                new._save(expected)
+            new.items = expected.copy()
+            new.verify()
+        finally:
+            new.close()
+        check = ChunkVault.open(staged,new_password)
+        try:
+            if check.items != expected:
+                raise VaultError("authentication")
+            check.verify()
+            for member,entry in check.items.items():
+                digest = hashlib.sha256()
+                with closing(check._chunks(member,entry)) as chunks:
+                    for _, plain in chunks:
+                        digest.update(plain)
+                if not hmac.compare_digest(digest.digest(),hashes[member]):
+                    raise VaultError("authentication")
+        finally:
+            check.close()
+        with staged.open("r+b") as f:
+            os.fsync(f.fileno())
+        checkpoint("publishing")
+        os.link(staged,target)
+    return target

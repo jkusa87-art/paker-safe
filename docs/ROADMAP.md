@@ -49,3 +49,6 @@ Encrypted import of a selected EXE-containing folder with unique top-level label
 
 ### 0.8.2-alpha — organization
 Transactionally rename/move PSafe2 files and remove a selected top-level folder after confirmation. No container format change; test collision handling, rollback, scoped deletion and preserved chunk identity.
+
+### 0.8.3-alpha — scoped encrypted transfer
+Copy a selected top-level folder into an independently encrypted PSafe2 with separate password and new identities, without plaintext staging. Supports manual encrypted package/profile transport; no automatic browser profile import, merge, or live synchronization.
