@@ -347,3 +347,6 @@ OK
 Local results: 77 existing regression tests passed (65.671 s) and two new cursor lifetime tests passed in a separate invocation, 79 total. Python compile and YAML parse passed. Windows candidate test pending remote CI.
 
 **Verified remote result:** workflow 50612870070 completed successfully on Windows and Ubuntu; the packaged Windows x64 executable passed the automated smoke test. Artifact 17360557407 was downloaded and its outer SHA-256 matched GitHub metadata (`bcff24d8ad91836e63b985dc0044a742535f745317c61201a6306cc5fed68de7`). Inner ZIP CRC checks passed and its SHA-256 matched the included checksum (`01418290ecb1fe5ddb91186878241258fa73206fd3316c6e4b237cdea28a69a7`); contained a Windows PE executable. This does not constitute a signature or independent security review. A one-version publication workflow reuses only this exact verified artifact and creates a prerelease, never latest.
+
+## 0.8.0-alpha – session guard
+Local regression: 87 tests run, 86 passed, 1 skipped (native HWND test requires Windows), 31.826 s. New logic: lock/disconnect/logoff/suspend signal latch, unrelated events, minimize, pending OAuth invalidation and native synthetic-message test. Python compile and workflow YAML parse passed. Actual Windows session transitions and manual UI acceptance are not verified; CI build and gated prerelease pending.

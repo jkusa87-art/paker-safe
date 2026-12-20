@@ -1,5 +1,5 @@
 # Paker Safe – Private Desktop
-**0.7.1-alpha – experimental source preview / eksperymentalna wersja źródłowa.**
+**0.8.0-alpha – experimental source preview / eksperymentalna wersja źródłowa.**
 
 PL | Prywatny pulpit z lokalnym szyfrowanym sejfem. Nie jest piaskownicą ani maszyną wirtualną. Nie przechowuj jedynej kopii ważnych plików. Brak audytu zewnętrznego i interaktywnych testów Windows.
 
@@ -70,3 +70,9 @@ English: open an unlocked PSafe2, reauthenticate, save a new PSafeK and securely
 CI builds a Windows x64 standalone folder using PyInstaller only after both OS test jobs pass, then runs the bundled GUI/crypto smoke test and uploads an unsigned ZIP and SHA-256 as a workflow artifact. Extract the entire folder before launching PakerSafe.exe. Not a signed installer or a stable update; do not add it to the production Paker catalog. A manually verified signed installer and external security review remain release gates.
 
 CI tworzy samodzielny folder Windows x64 po zaliczeniu obu zestawów testów, uruchamia test startowy aplikacji i szyfrowania, a następnie zapisuje niepodpisany ZIP i SHA-256 jako artefakt workflow. Rozpakuj cały folder przed uruchomieniem PakerSafe.exe. To nie jest podpisany instalator ani stabilna aktualizacja; nie dodawać do produkcyjnego katalogu Paker. Wymagane są nadal testy ręczne, podpisanie instalatora i niezależny audyt bezpieczeństwa.
+
+## 0.8.0-alpha: session privacy / prywatność sesji
+
+PL: Na Windows program próbuje zarejestrować powiadomienia bieżącej sesji (blokada, wylogowanie, rozłączenie) i obsługuje sygnał uśpienia. Blokada okna następuje również przy minimalizacji. W trakcie pracy w tle blokada anuluje operację i zamyka sejf dopiero po bezpiecznym zakończeniu. Stan rejestracji jest widoczny; w razie niepowodzenia pozostaje blokada ręczna, czasowa i przy minimalizacji. Nie jest to izolacja procesów; zewnętrzne programy, wyeksportowane pliki i natywne okna dialogowe mogą pozostać niezabezpieczone. Dostarczenie rzeczywistych komunikatów Windows wymaga ręcznego testu.
+
+EN: Windows session notifications (lock, logoff and disconnect) and suspend signals are handled on a best-effort basis; minimizing the window also requests lock. Background work is cancelled cooperatively before closing the vault. The UI shows registration status; if unavailable, manual, idle and minimize lock still apply. External processes, exported files and native dialogs are not isolated. Real OS events require manual acceptance testing.

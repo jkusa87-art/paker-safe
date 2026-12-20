@@ -19,6 +19,8 @@ jobs:
   windows-candidate:
     needs: test
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -26,6 +28,13 @@ jobs:
           python-version: '3.12'
           architecture: x64
       - run: python -m pip install -r requirements-build.txt
+      - name: Read preview version
+        id: version
+        shell: pwsh
+        run: |
+          $version = python -c "from app import VERSION; print(VERSION)"
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+-alpha$') { throw "Invalid preview version" }
+          "version=$version" >> $env:GITHUB_OUTPUT
       - run: python -m pip check
       - run: python -m PyInstaller --clean --noconfirm --onedir --windowed --name PakerSafe app.py
       - name: Smoke test packaged executable
@@ -50,3 +59,46 @@ jobs:
             PakerSafe-Windows-x64-candidate.zip
             PakerSafe-Windows-x64-candidate.sha256
           if-no-files-found: error
+  publish-080-preview:
+    needs: windows-candidate
+    if: github.repository == 'jkusa87-art/paker-safe' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.windows-candidate.outputs.version == '0.8.0-alpha'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    concurrency:
+      group: publish-paker-safe-080-preview
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v0.8.0-alpha
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: PakerSafe-Windows-x64-unsigned-candidate
+          path: candidate
+      - name: Verify and publish this tested preview only
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          test "$(wc -l < PakerSafe-Windows-x64-candidate.sha256)" -eq 1
+          tr -d '\r' < PakerSafe-Windows-x64-candidate.sha256 > verified.sha256
+          grep -Ex '[0-9a-f]{64}  PakerSafe-Windows-x64-candidate.zip' verified.sha256
+          sha256sum --check --strict verified.sha256
+          unzip -tq PakerSafe-Windows-x64-candidate.zip
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Preview exists; no assets or tag changed"
+            exit 0
+          fi
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "Tag exists; refusing to reuse or move it"
+            exit 1
+          fi
+          gh release create "$TAG" PakerSafe-Windows-x64-candidate.zip PakerSafe-Windows-x64-candidate.sha256 \
+            --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Paker Safe 0.8.0-alpha – Windows x64 preview" \
+            --notes "PL: Niepodpisany pakiet testowy Windows x64. Nowe powiadomienia sesji Windows i blokada przy minimalizacji; rzeczywiste zdarzenia systemowe wymagają ręcznego testu. Rozpakuj cały folder. Nie używaj jako jedynej kopii danych. EN: Unsigned experimental preview. New session-event and minimize lock; real OS events still need manual validation. Extract the entire folder. Not a stable catalog update. CI run: $GITHUB_RUN_ID."
+          gh release view "$TAG" --json isPrerelease,isDraft,tagName,assets,url |
+            jq -e '.isPrerelease and (.isDraft | not) and (.assets | length == 2)'

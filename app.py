@@ -17,8 +17,9 @@ from transfers import migrate_legacy, create_snapshot
 from drive import DriveError, authorize
 from operations import Task
 from recovery import create_kit, recover_copy
+from session_guard import SessionGuard
 
-VERSION = "0.7.1-alpha"
+VERSION = "0.8.0-alpha"
 STRINGS = {
     "title": ("Prywatny pulpit", "Private desktop"),
     "make_recovery": ("Klucz awaryjny", "Recovery kit"),
@@ -123,7 +124,9 @@ STRINGS = {
     "exe": ("Wybierz istniejący plik EXE.", "Select an existing EXE file."),
     "generic": ("Sprawdź uprawnienia, dostępność pliku i wolne miejsce. Eksport oraz kopia wymagają nowej nazwy i obsługi dowiązań twardych.", "Check permissions, file availability and free space. Export and backup need a new filename and hard-link support."),
     "windows": ("Uruchamianie EXE możliwe tylko w Windows.", "EXE launch is available only on Windows."),
-    "footer": ("Blokada po 5 min bezczynności w oknie • aplikacje zewnętrzne nie są izolowane", "Locks after 5 min of window inactivity • external apps are not isolated"),
+    "footer": ("Blokada po 5 min bezczynności lub minimalizacji • aplikacje zewnętrzne nie są izolowane", "Locks after 5 min of inactivity or minimization • external apps are not isolated"),
+    "session_active": ("Powiadomienia o blokadzie sesji Windows: włączone", "Windows session lock notifications: enabled"),
+    "session_unavailable": ("Powiadomienia sesji Windows niedostępne — działa blokada ręczna, czasowa i przy minimalizacji.", "Windows session notifications unavailable — manual, idle and minimize lock remain active."),
     "cloud": ("Kopie lokalne i Dysk Google", "Local snapshots and Google Drive"),
 }
 IDLE = 300
@@ -135,11 +138,13 @@ class App:
         self.last = time.monotonic()
         self.drive = None
         self.drive_pending = False
+        self.drive_invalidated = False
         self.drive_generation = 0
         self.job = None
         self.lock_after_job = False
         self.exit_after_job = False
         self.job_done = None
+        self.session_guard = SessionGuard()
         root.title("Paker Safe – " + VERSION)
         root.geometry("1050x780")
         root.minsize(840, 720)
@@ -153,7 +158,10 @@ class App:
         root.bind_all("<KeyPress>", self.activity)
         root.bind_all("<ButtonPress>", self.activity)
         root.protocol("WM_DELETE_WINDOW", self.exit)
-        root.bind("<Control-l>", lambda _event: self.lock() if self.vault or self.drive or self.job else None)
+        root.bind("<Control-l>", lambda _event: self.lock() if self.has_private_session() else None)
+        root.update_idletasks()
+        if os.name == "nt":
+            self.session_guard.install(root.winfo_id())
         self.render()
         root.after(1000, self.tick)
 
@@ -163,10 +171,19 @@ class App:
     def activity(self, _event=None):
         self.last = time.monotonic()
 
+    def has_private_session(self):
+        return bool(self.vault or self.drive or getattr(self,"job",None) or (getattr(self,"drive_pending",False) and not getattr(self,"drive_invalidated",False)))
+
+    def guard_requested(self):
+        guard = getattr(self, "session_guard", None)
+        requested = guard.consume() if guard else False
+        return requested or self.root.state() == "iconic"
+
     def tick(self):
-        if (self.vault or self.drive or getattr(self,"job",None)) and time.monotonic() - self.last >= IDLE:
+        requested = self.guard_requested()
+        if self.has_private_session() and (requested or time.monotonic() - self.last >= IDLE):
             self.lock()
-        self.root.after(1000, self.tick)
+        self.root.after(250, self.tick)
 
     def label(self, parent, text, size=11, color="#a9c2d7"):
         return tk.Label(parent, text=text, font=("Segoe UI", size), fg=color, bg=parent["bg"], anchor="w")
@@ -209,6 +226,8 @@ class App:
         job=self.job
         if not job:
             return
+        if getattr(self,"session_guard",None) and self.guard_requested():
+            self.lock()
         result=job.poll()
         if result is None:
             progress=job.control.progress()
@@ -283,7 +302,11 @@ class App:
             return
         self.button(head, "EN" if self.lang == 0 else "PL", self.toggle).pack(side="right")
         self.label(self.panel, self.t("title"), 16, "#ffffff").pack(anchor="w", padx=28)
-        self.label(self.panel, self.t("notice"), 10, "#e6b96b").pack(anchor="w", padx=28, pady=(5, 15))
+        self.label(self.panel, self.t("notice"), 10, "#e6b96b").pack(anchor="w", padx=28, pady=(5, 5))
+        if os.name == "nt":
+            active = self.session_guard.installed
+            self.label(self.panel, self.t("session_active" if active else "session_unavailable"), 10,
+                       "#a9c2d7" if active else "#e6b96b").pack(anchor="w", padx=28, pady=(0, 8))
         bar = tk.Frame(self.panel, bg="#172a3d")
         bar.pack(fill="x", padx=28, pady=4)
         self.label(bar, "●  " + self.t("unlocked" if self.vault else "locked"), 12,
@@ -388,6 +411,9 @@ class App:
         self.start_job(lambda:(ChunkVault.create if create else vault_type(path).open)(path,pwd),accept)
 
     def lock(self):
+        if getattr(self,"drive_pending",False) and not getattr(self,"drive_invalidated",False):
+            self.drive_invalidated = True
+            self.drive_generation += 1
         if getattr(self,"recovery_dialog",None):
             if self.recovery_dialog.winfo_exists():
                 self.recovery_dialog.destroy()
@@ -415,6 +441,7 @@ class App:
         if not config:
             return
         self.drive_pending=True
+        self.drive_invalidated=False
         generation=self.drive_generation
         results=queue.Queue()
         def worker():
@@ -432,7 +459,10 @@ class App:
             except queue.Empty:
                 self.root.after(200,check)
                 return
+            if self.guard_requested():
+                self.lock()
             self.drive_pending=False
+            self.drive_invalidated=False
             if generation!=self.drive_generation:
                 if client:
                     client.close()
@@ -706,6 +736,8 @@ class App:
             self.drive.close()
         if self.vault:
             self.vault.close()
+        if getattr(self,"session_guard",None):
+            self.session_guard.close()
         self.root.destroy()
 
 
@@ -733,8 +765,14 @@ def smoke_test():
                 app.vault.export_file(ident, directory / "out.txt")
                 if (directory / "out.txt").read_bytes() != b"synthetic data":
                     raise RuntimeError("smoke roundtrip")
+                from session_guard import WM_WTSSESSION_CHANGE
+                app.session_guard.signal(WM_WTSSESSION_CHANGE, 7)
+                app.tick()
+                if app.vault is not None:
+                    raise RuntimeError("session lock smoke")
             finally:
-                app.lock()
+                if app.vault:
+                    app.lock()
             check = ChunkVault.open(vault_path, password)
             try:
                 check.verify()
@@ -744,6 +782,8 @@ def smoke_test():
     finally:
         if app and app.vault:
             app.vault.close()
+        if app:
+            app.session_guard.close()
         root.destroy()
 
 

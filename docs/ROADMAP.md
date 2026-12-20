@@ -40,3 +40,6 @@ Windows CI tests and desktop smoke test prior to binary packaging; code signing,
 
 ### 0.7.1-alpha — Windows candidate
 Explicit read-cursor closure during cancellation, early cancellation checkpoint and automated Windows x64 standalone packaging gated on both test jobs and a bundled Tk/crypto smoke test. Candidate artifact only; no stable catalog entry.
+
+### 0.8.0-alpha — session privacy
+Best-effort native Windows session notification registration, minimize lock, latch-based cancellation, invalidation of pending OAuth on lock. Real lock, logoff, remote disconnect and suspend acceptance tests are still required. Windows preview is published only after CI and checksum gates, never as latest or in the stable Paker catalog.
