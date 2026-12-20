@@ -9,8 +9,9 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from vault import Vault, VaultError, safe_name
 from vault2 import ChunkVault, vault_type
+from transfers import migrate_legacy, create_snapshot
 
-VERSION = "0.3.0-alpha"
+VERSION = "0.4.0-alpha"
 STRINGS = {
     "title": ("Prywatny pulpit", "Private desktop"),
     "locked": ("Sejf zablokowany", "Vault locked"),
@@ -30,6 +31,13 @@ STRINGS = {
     "same_password": ("Wybierz inne hasło.", "Choose a different password."),
     "password_warning": ("Starsze kopie sejfu nadal wymagają starego hasła. Utwórz nową kopię po zmianie. Kontynuować?", "Older vault backups still require the old password. Make a new backup after changing it. Continue?"),
     "restore": ("Odtwórz kopię", "Restore backup"),
+    "migrate": ("Przenieś stary sejf do PSafe2", "Migrate legacy vault to PSafe2"),
+    "migration_done": ("Nowy sejf zweryfikowano. Oryginał zachowany.", "New vault verified. Original preserved."),
+    "snapshot": ("Kopia do folderu chmury", "Cloud folder snapshot"),
+    "snapshot_notice": ("Zapiszesz nową zaszyfrowaną kopię w wybranym folderze. Jeżeli folder synchronizuje chmura, jej klient może przesłać kopię. Paker Safe nie łączy się z chmurą ani nie potwierdza przesłania. Kontynuować?", "A new encrypted snapshot will be written in the chosen folder. If it is synced, the cloud client may upload it. Paker Safe does not connect to the cloud or confirm transfer. Continue?"),
+    "snapshot_done": ("Zaszyfrowana kopia sprawdzona i zapisana lokalnie.", "Encrypted snapshot verified and saved locally."),
+    "search": ("Szukaj w sejfie", "Search vault"),
+
     "restored": ("Kopia sprawdzona i odtworzona pod nową nazwą.", "Backup authenticated and restored under a new filename."),
     "invalid_name": ("Nieobsługiwana nazwa pliku.", "Unsupported filename."),
     "export": ("Eksportuj plik", "Export file"),
@@ -64,7 +72,7 @@ STRINGS = {
     "generic": ("Sprawdź uprawnienia, dostępność pliku i wolne miejsce. Eksport oraz kopia wymagają nowej nazwy i obsługi dowiązań twardych.", "Check permissions, file availability and free space. Export and backup need a new filename and hard-link support."),
     "windows": ("Uruchamianie EXE możliwe tylko w Windows.", "EXE launch is available only on Windows."),
     "footer": ("Blokada po 5 min bezczynności w oknie • aplikacje zewnętrzne nie są izolowane", "Locks after 5 min of window inactivity • external apps are not isolated"),
-    "cloud": ("Google Drive: zaplanowane", "Google Drive: planned"),
+    "cloud": ("Chmura: kopie do folderu lokalnego", "Cloud: local folder snapshots"),
 }
 IDLE = 300
 
@@ -86,6 +94,7 @@ class App:
         root.bind_all("<KeyPress>", self.activity)
         root.bind_all("<ButtonPress>", self.activity)
         root.protocol("WM_DELETE_WINDOW", self.exit)
+        root.bind("<Control-l>", lambda _event: self.lock() if self.vault else None)
         self.render()
         root.after(1000, self.tick)
 
@@ -121,6 +130,11 @@ class App:
         messagebox.showerror(self.t("err"), self.t(key), parent=self.root)
 
     def render(self):
+        if hasattr(self, "search_var"):
+            for mode, cb in self.search_var.trace_info():
+                self.search_var.trace_remove(mode, cb)
+            self.search_var.set("")
+            del self.search_var
         if hasattr(self, "panel"):
             self.panel.destroy()
         self.panel = tk.Frame(self.root, bg="#101c2a")
@@ -137,6 +151,7 @@ class App:
                    "#71e5ae" if self.vault else "#e6b96b").pack(side="left", padx=12, pady=12)
         if self.vault:
             self.button(bar, self.t("lock"), self.lock).pack(side="right", padx=8)
+            self.button(bar, self.t("snapshot"), self.snapshot).pack(side="right", padx=8)
         else:
             body = tk.Frame(self.panel, bg="#172a3d")
             body.pack(fill="both", expand=True, padx=28, pady=12)
@@ -144,6 +159,7 @@ class App:
             self.button(body, self.t("new"), lambda: self.open_vault(True), True).pack(pady=5)
             self.button(body, self.t("open"), lambda: self.open_vault(False)).pack(pady=5)
             self.button(body, self.t("restore"), self.restore_backup).pack(pady=5)
+            self.button(body, self.t("migrate"), self.migrate).pack(pady=5)
             self.label(body, self.t("cloud")).pack(pady=25)
             return
         body = tk.Frame(self.panel, bg="#101c2a")
@@ -157,18 +173,39 @@ class App:
                             ("export_tree", self.export_tree), ("verify", self.verify)]:
             self.button(sidebar, self.t(key), action, key == "import").pack(fill="x", padx=9, pady=3)
         self.label(sidebar, self.t("cloud"), 10).pack(padx=10, pady=18)
-        self.tree = ttk.Treeview(body, columns=("name", "kind"), show="headings", selectmode="browse")
+        content = tk.Frame(body, bg="#101c2a")
+        content.pack(side="left", fill="both", expand=True)
+        self.label(content, self.t("search")).pack(anchor="w", pady=(0,4))
+        self.search_var = tk.StringVar()
+        entry = ttk.Entry(content, textvariable=self.search_var)
+        entry.pack(fill="x", pady=(0,8))
+        table = tk.Frame(content, bg="#101c2a")
+        table.pack(fill="both", expand=True)
+        self.tree = ttk.Treeview(table, columns=("name", "kind"), show="headings", selectmode="browse")
         self.tree.heading("name", text=self.t("name"))
         self.tree.heading("kind", text=self.t("type"))
         self.tree.column("name", width=300)
         self.tree.column("kind", width=155)
-        scroll = ttk.Scrollbar(body, orient="vertical", command=self.tree.yview)
+        scroll = ttk.Scrollbar(table, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
         self.tree.pack(side="left", fill="both", expand=True)
-        for ident, entry in sorted(self.vault.items.items(), key=lambda x: x[1]["name"].casefold()):
-            self.tree.insert("", "end", iid=ident, values=("/".join([*entry.get("folder", []), entry["name"]]), self.t(entry["kind"])))
+        self.search_var.trace_add("write", self.refresh_list)
+        self.refresh_list()
         self.label(self.panel, self.t("footer"), 10).pack(anchor="w", padx=28, pady=(0, 14))
+
+    def refresh_list(self, *_):
+        if not self.vault:
+            return
+        query = self.search_var.get().casefold().strip()
+        children = self.tree.get_children()
+        if children:
+            self.tree.delete(*children)
+        for ident, entry in sorted(self.vault.items.items(), key=lambda x: x[1]["name"].casefold()):
+            name = "/".join([*entry.get("folder", []), entry["name"]])
+            if query not in name.casefold():
+                continue
+            self.tree.insert("", "end", iid=ident, values=(name, self.t(entry["kind"])))
 
     def toggle(self):
         self.lang = 1 - self.lang
@@ -201,6 +238,32 @@ class App:
             self.vault.close()
             self.vault = None
         self.render()
+
+    def migrate(self):
+        source = filedialog.askopenfilename(parent=self.root, filetypes=[("Paker Safe 1", "*.psafe")])
+        if not source:
+            return
+        pwd = simpledialog.askstring("Paker Safe", self.t("current_password"), show="*", parent=self.root)
+        if pwd is None:
+            return
+        target = filedialog.asksaveasfilename(parent=self.root, defaultextension=".psafe2", filetypes=[("Paker Safe 2", "*.psafe2")])
+        if not target:
+            return
+        migrate_legacy(source, target, pwd)
+        messagebox.showinfo("Paker Safe", self.t("migration_done"), parent=self.root)
+
+    def snapshot(self):
+        v = self.vault
+        if not messagebox.askyesno("Paker Safe", self.t("snapshot_notice"), parent=self.root) or self.vault is not v:
+            return
+        folder = filedialog.askdirectory(parent=self.root)
+        if not folder or self.vault is not v:
+            return
+        pwd = simpledialog.askstring("Paker Safe", self.t("current_password"), show="*", parent=self.root)
+        if pwd is None or self.vault is not v:
+            return
+        target = create_snapshot(v, folder, pwd)
+        messagebox.showinfo("Paker Safe", self.t("snapshot_done") + "\n" + str(target), parent=self.root)
 
     def import_file(self):
         v = self.vault

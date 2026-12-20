@@ -1,0 +1,115 @@
+"""Non-destructive, authenticated offline migration and snapshot publication."""
+import base64
+from datetime import datetime, timezone
+import hmac
+import os
+from pathlib import Path
+import tempfile
+import uuid
+
+from vault import Vault, VaultError, derive
+from vault2 import ChunkVault, CHUNK, MAX_ITEMS, portable_name, seal, chunk_aad
+
+
+def _authenticate(vault, password):
+    if vault.key is None:
+        raise VaultError("locked")
+    if not hmac.compare_digest(vault.key, derive(password, vault.salt)):
+        raise VaultError("authentication")
+
+
+def _checked_copy(path, password, kind, expected):
+    candidate = kind.open(path, password)
+    try:
+        if candidate.items != expected:
+            raise VaultError("authentication")
+        if isinstance(candidate, ChunkVault):
+            candidate.verify()
+    finally:
+        candidate.close()
+
+
+def migrate_legacy(source, target, password, new_password=None):
+    """Preserve v1 original; publish only a verified v2 in a new location.
+
+    The legacy file contents exist in process memory, never as plaintext temp files.
+    The target's filesystem must support hard links. No cloud API calls.
+    """
+    target = Path(target)
+    if target.suffix.lower() != ".psafe2":
+        raise VaultError("format")
+    if target.exists():
+        raise FileExistsError(target)
+    old = Vault.open(source, password)
+    try:
+        if len(old.items) > MAX_ITEMS:
+            raise VaultError("size")
+        chosen_password = password if new_password is None else new_password
+        with tempfile.TemporaryDirectory(prefix=".paker-migrate-", dir=target.parent) as stage:
+            path = Path(stage) / "staged.psafe2"
+            new = ChunkVault.create(path, chosen_password)
+            expected = {}
+            try:
+                with new.db:
+                    new.db.execute("BEGIN IMMEDIATE")
+                    for ident, entry in old.items.items():
+                        name = entry["name"]
+                        if not portable_name(name):
+                            raise VaultError("invalid_name")
+                        if entry["kind"] == "file":
+                            data = base64.b64decode(entry["data"], validate=True)
+                            expected[ident] = {"kind": "file", "name": name, "folder": [], "size": len(data)}
+                            for seq, start in enumerate(range(0, len(data), CHUNK)):
+                                chunk = data[start:start+CHUNK]
+                                new.db.execute("INSERT INTO chunks VALUES (?,?,?)",
+                                               (ident,seq,seal(new.key,chunk,chunk_aad(new.vid,ident,seq))))
+                        else:
+                            expected[ident] = {"kind": "app", "name": name, "path": entry["path"]}
+                    new._save(expected)
+                new.items = expected.copy()
+                new.verify()
+            finally:
+                new.close()
+            _checked_copy(path, chosen_password, ChunkVault, expected)
+            # Compare migrated plaintext to authenticated v1 data without an export.
+            check = ChunkVault.open(path, chosen_password)
+            try:
+                for ident, entry in old.items.items():
+                    if entry["kind"] != "file":
+                        continue
+                    data = base64.b64decode(entry["data"], validate=True)
+                    for seq, chunk in check._chunks(ident, check.items[ident]):
+                        if not hmac.compare_digest(chunk, data[seq*CHUNK:(seq+1)*CHUNK]):
+                            raise VaultError("authentication")
+            finally:
+                check.close()
+            with path.open("r+b") as f:
+                os.fsync(f.fileno())
+            os.link(path, target)
+            return target
+    finally:
+        old.close()
+
+
+def create_snapshot(vault, folder, password):
+    """Make an encrypted immutable-by-convention revision in a chosen folder.
+
+    Intended for user-selected local mirror folders, including cloud clients.
+    Never opens/edits a live cloud database or uses an OAuth token.
+    """
+    _authenticate(vault,password)
+    folder = Path(folder)
+    if not folder.is_dir():
+        raise VaultError("file")
+    kind = ChunkVault if isinstance(vault,ChunkVault) else Vault
+    suffix = ".psafe2" if kind is ChunkVault else ".psafe"
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    target = folder / ("PakerSafe-" + stamp + "-" + uuid.uuid4().hex + suffix)
+    with tempfile.TemporaryDirectory(prefix=".paker-snapshot-",dir=folder) as stage:
+        path = Path(stage) / ("snapshot" + suffix)
+        vault.backup(path)
+        _checked_copy(path,password,kind,vault.items)
+        with path.open("r+b") as f:
+            os.fsync(f.fileno())
+        os.link(path,target)
+    return target

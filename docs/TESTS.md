@@ -89,3 +89,68 @@ Ran 40 tests in 53.792s
 
 OK
 ```
+
+## 0.4.0-alpha
+Prior 0.3.0-alpha Windows and Ubuntu CI passed (run 50608016104). Linux source compilation; 47 storage/transfer tests plus two headless UI logic tests passed. No interactive UI or real cloud transfer test. New Windows CI pending at record time.
+
+```text
+test_migrate_no_overwrite (test_transfers.TransfersTests.test_migrate_no_overwrite) ... ok
+test_migrate_wrong_password_and_failure (test_transfers.TransfersTests.test_migrate_wrong_password_and_failure) ... ok
+test_migration_invalid_legacy_filename (test_transfers.TransfersTests.test_migration_invalid_legacy_filename) ... ok
+test_migration_preserves_file_original_and_shortcut (test_transfers.TransfersTests.test_migration_preserves_file_original_and_shortcut) ... ok
+test_snapshot_rejects_corruption_and_no_publish_on_failure (test_transfers.TransfersTests.test_snapshot_rejects_corruption_and_no_publish_on_failure) ... ok
+test_snapshot_v2_integrity_and_versions (test_transfers.TransfersTests.test_snapshot_v2_integrity_and_versions) ... ok
+test_versioned_snapshot_legacy (test_transfers.TransfersTests.test_versioned_snapshot_legacy) ... ok
+test_backup (test_vault.VaultTests.test_backup) ... ok
+test_batch_import (test_vault.VaultTests.test_batch_import) ... ok
+test_batch_import_failure_is_atomic (test_vault.VaultTests.test_batch_import_failure_is_atomic) ... ok
+test_batch_size_limit_is_atomic (test_vault.VaultTests.test_batch_size_limit_is_atomic) ... ok
+test_busy (test_vault.VaultTests.test_busy) ... ok
+test_empty_batch_no_rewrite (test_vault.VaultTests.test_empty_batch_no_rewrite) ... ok
+test_external_app_shortcut (test_vault.VaultTests.test_external_app_shortcut) ... ok
+test_external_change (test_vault.VaultTests.test_external_change) ... ok
+test_locked (test_vault.VaultTests.test_locked) ... ok
+test_no_overwrite (test_vault.VaultTests.test_no_overwrite) ... ok
+test_nonce_changes (test_vault.VaultTests.test_nonce_changes) ... ok
+test_old_backup_requires_old_password_after_rotation (test_vault.VaultTests.test_old_backup_requires_old_password_after_rotation) ... ok
+test_password_change (test_vault.VaultTests.test_password_change) ... ok
+test_password_change_requires_old_password (test_vault.VaultTests.test_password_change_requires_old_password) ... ok
+test_password_change_rollback (test_vault.VaultTests.test_password_change_rollback) ... ok
+test_remove_persists (test_vault.VaultTests.test_remove_persists) ... ok
+test_restore_backup_no_overwrite_and_authentication (test_vault.VaultTests.test_restore_backup_no_overwrite_and_authentication) ... ok
+test_rollback_on_write_error (test_vault.VaultTests.test_rollback_on_write_error) ... ok
+test_roundtrip_metadata_and_export (test_vault.VaultTests.test_roundtrip_metadata_and_export) ... ok
+test_same_password_rejected (test_vault.VaultTests.test_same_password_rejected) ... ok
+test_short_password (test_vault.VaultTests.test_short_password) ... ok
+test_size_cap (test_vault.VaultTests.test_size_cap) ... ok
+test_tampering (test_vault.VaultTests.test_tampering) ... ok
+test_truncated_header (test_vault.VaultTests.test_truncated_header) ... ok
+test_wrong_password (test_vault.VaultTests.test_wrong_password) ... ok
+test_backup_restore (test_vault2.ChunkTests.test_backup_restore) ... ok
+test_batch_rollback (test_vault2.ChunkTests.test_batch_rollback) ... ok
+test_busy_and_no_overwrite (test_vault2.ChunkTests.test_busy_and_no_overwrite) ... ok
+test_chunk_swap (test_vault2.ChunkTests.test_chunk_swap) ... ok
+test_chunk_tampering (test_vault2.ChunkTests.test_chunk_tampering) ... ok
+test_deleted_chunk (test_vault2.ChunkTests.test_deleted_chunk) ... ok
+test_duplicate_export (test_vault2.ChunkTests.test_duplicate_export) ... ok
+test_empty_file (test_vault2.ChunkTests.test_empty_file) ... ok
+test_folder_roundtrip (test_vault2.ChunkTests.test_folder_roundtrip) ... ok
+test_legacy_dispatch (test_vault2.ChunkTests.test_legacy_dispatch) ... ok
+test_remove_persists (test_vault2.ChunkTests.test_remove_persists) ... ok
+test_rotate (test_vault2.ChunkTests.test_rotate) ... ok
+test_rotation_rollback (test_vault2.ChunkTests.test_rotation_rollback) ... ok
+test_roundtrip_large_file (test_vault2.ChunkTests.test_roundtrip_large_file) ... ok
+test_wrong_password (test_vault2.ChunkTests.test_wrong_password) ... ok
+
+----------------------------------------------------------------------
+Ran 47 tests in 74.323s
+
+OK
+test_locked_search_and_translations (test_ui_logic.UILogicTests.test_locked_search_and_translations) ... ok
+test_search_filters_name_and_relative_path_without_mutating_vault (test_ui_logic.UILogicTests.test_search_filters_name_and_relative_path_without_mutating_vault) ... ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.006s
+
+OK
+```
