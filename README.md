@@ -1,5 +1,5 @@
 # Paker Safe – Private Desktop
-**0.8.3-alpha – experimental source preview / eksperymentalna wersja źródłowa.**
+**0.8.4-alpha – experimental source preview / eksperymentalna wersja źródłowa.**
 
 PL | Prywatny pulpit z lokalnym szyfrowanym sejfem. Nie jest piaskownicą ani maszyną wirtualną. Nie przechowuj jedynej kopii ważnych plików. Brak audytu zewnętrznego i interaktywnych testów Windows.
 
@@ -94,3 +94,9 @@ EN: Select a file and **Rename / move** using a relative vault path. The file ID
 PL: Wybierz plik z folderu najwyższego poziomu, kliknij **Szyfrowana kopia folderu**, podaj obecne hasło, inne nowe hasło (minimum 12 znaków) i nową ścieżkę .psafe2. Program tworzy osobny sejf zawierający wyłącznie ten folder, z niezależnym identyfikatorem i kluczem. Sprawdza integralność źródła, ponownie szyfruje fragmenty w pamięci, sprawdza odzyskane wartości w kopii i nie nadpisuje istniejących plików. Nowy sejf można otworzyć na innym komputerze; nie jest to synchronizacja ani automatyczny import profilu przeglądarki. Zachowaj osobne hasło i kopie zapasowe. Oryginał pozostaje bez zmian.
 
 EN: Select a file in a top-level folder and choose **Encrypted folder copy**. Enter the current password and a different new password (at least 12 characters), and choose a new .psafe2 file. Only that folder is copied to an independent vault. The source is authenticated, chunks re-encrypted in memory, and the copy verified before non-overwriting publication. It can be opened on another computer; this is not browser-profile automation or synchronization. Keep its separate password and backups.
+
+## 0.8.4-alpha: import encrypted packages / import zaszyfrowanych pakietów
+
+PL: W otwartym PSafe2 wybierz **Importuj szyfrowany folder**. Wskaż osobny plik PSafe2 z jednym folderem, podaj jego hasło oraz wolną nazwę folderu w docelowym sejfie. Program weryfikuje źródło, ponownie szyfruje zawartość kluczem bieżącego sejfu i sprawdza każdą kopię przed zatwierdzeniem jednej transakcji. Nie tworzy pośrednich jawnych plików ani nie nadpisuje danych. Nie importuje skrótów, plików głównych ani mieszanych sejfów. Plik źródłowy pozostaje; może powstać zwykły plik blokady .lock. Program nie uruchamia aplikacji ani nie synchronizuje automatycznie profili.
+
+EN: With a PSafe2 open, choose **Import encrypted folder**. Select a separate single-folder PSafe2, provide its password and a free destination folder name. The package is authenticated and re-encrypted under the destination key, then checked within one transaction. No plaintext staging or overwrite; shortcuts, root files and mixed vaults are refused. Source data remains; a normal .lock sidecar may be created. No automatic app execution or profile synchronization.

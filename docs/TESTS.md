@@ -359,3 +359,6 @@ Previous 0.8.1-alpha remote run 50622851365 passed 95 Windows tests, Ubuntu, pac
 
 ## 0.8.3-alpha — encrypted folder copy
 Previous remote run 50626699745: 106 Windows tests, Ubuntu, packaged smoke and publication all passed; downloaded artifact and checksum verified. Local regression: 112 tests run, 111 passed, 1 Windows-only test skipped (92.944 s); all six new copy tests passed, including independent IDs/key, exact file content and scope, source preservation, no overwrite, incorrect/reused/short password, corrupt source and cancellation cleanup. Python compile and YAML parse passed. Windows build, packaged copy smoke and prerelease publication pending.
+
+## 0.8.4-alpha — encrypted package import
+Previous remote run 50630092130: 112 Windows tests, Ubuntu, packaged smoke and publication all passed; downloaded artifact and checksum verified. Local regression: 118 tests run, 117 passed, 1 Windows-only test skipped (92.623 s); all six new import tests passed, including re-encrypted scoped content, source unchanged, existing entries preserved, collision and wrong password refusal, mixed-source refusal, corrupt input and partial transaction rollback. Python compile and YAML parse passed. Windows build, packaged import smoke and prerelease publication pending.

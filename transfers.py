@@ -189,3 +189,73 @@ def copy_encrypted_folder(vault, ident, target, password, new_password):
         checkpoint("publishing")
         os.link(staged,target)
     return target
+
+
+def import_encrypted_folder(vault, source_path, password, label):
+    """Import a single-folder PSafe2 package in one destination transaction.
+
+    Neither the source file nor existing destination entries are replaced.
+    Re-encrypt a bounded stream under the destination key; verify before commit.
+    """
+    from contextlib import closing
+    import hashlib
+
+    if not isinstance(vault, ChunkVault):
+        raise VaultError("legacy")
+    vault._check()
+    if not portable_name(label):
+        raise VaultError("invalid_name")
+    source_path = Path(source_path)
+    if source_path.suffix.lower() != ".psafe2":
+        raise VaultError("format")
+    if source_path.samefile(vault.path):
+        raise VaultError("self_import")
+    for entry in vault.items.values():
+        if entry["kind"] == "file":
+            top = (entry["folder"] or [entry["name"]])[0]
+            if top.casefold() == label.casefold():
+                raise VaultError("duplicate_path")
+    source = ChunkVault.open(source_path,password)
+    try:
+        # Only accept a single top-level folder of files, never a full mixed
+        # desktop or external shortcuts. A user must explicitly name the copy.
+        if source.vid == vault.vid:
+            raise VaultError("self_import")
+        if not source.items or any(e["kind"]!="file" or not e["folder"] for e in source.items.values()):
+            raise VaultError("package_scope")
+        roots = {e["folder"][0] for e in source.items.values()}
+        if len(roots) != 1:
+            raise VaultError("package_scope")
+        if len(vault.items)+len(source.items)>MAX_ITEMS:
+            raise VaultError("size")
+        paths, dirs = set(), {}
+        for entry in source.items.values():
+            vault._validate_export_path((label,*entry["folder"][1:],entry["name"]),paths,dirs)
+        source.verify()
+        vault.verify()
+        items, identifiers = dict(vault.items), []
+        with vault.db:
+            vault.db.execute("BEGIN IMMEDIATE")
+            for old_id,entry in source.items.items():
+                ident = uuid.uuid4().hex
+                expected = {**entry,"folder":[label,*entry["folder"][1:]]}
+                digest = hashlib.sha256()
+                with closing(source._chunks(old_id,entry)) as chunks:
+                    for seq,plain in chunks:
+                        checkpoint("encrypting",len(plain))
+                        digest.update(plain)
+                        vault.db.execute("INSERT INTO chunks VALUES (?,?,?)",
+                                         (ident,seq,seal(vault.key,plain,chunk_aad(vault.vid,ident,seq))))
+                check = hashlib.sha256()
+                with closing(vault._chunks(ident,expected)) as chunks:
+                    for _,plain in chunks:
+                        check.update(plain)
+                if not hmac.compare_digest(digest.digest(),check.digest()):
+                    raise VaultError("authentication")
+                items[ident] = expected
+                identifiers.append(ident)
+            vault._save(items)
+        vault.items = items
+        return identifiers
+    finally:
+        source.close()

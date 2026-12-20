@@ -13,13 +13,13 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from vault import Vault, VaultError, safe_name
 from vault2 import ChunkVault, vault_type
-from transfers import migrate_legacy, create_snapshot, copy_encrypted_folder
+from transfers import migrate_legacy, create_snapshot, copy_encrypted_folder, import_encrypted_folder
 from drive import DriveError, authorize
 from operations import Task
 from recovery import create_kit, recover_copy
 from session_guard import SessionGuard
 
-VERSION = "0.8.3-alpha"
+VERSION = "0.8.4-alpha"
 STRINGS = {
     "title": ("Prywatny pulpit", "Private desktop"),
     "make_recovery": ("Klucz awaryjny", "Recovery kit"),
@@ -96,6 +96,12 @@ STRINGS = {
     "export": ("Eksportuj plik", "Export file"),
     "folder": ("Dodaj folder", "Import folder"),
     "portable_import": ("Dodaj pakiet Portable", "Import Portable package"),
+    "encrypted_import": ("Importuj szyfrowany folder", "Import encrypted folder"),
+    "encrypted_import_notice": ("Wybierz osobny sejf PSafe2 zawierający jeden folder. Pliki zostaną zweryfikowane i skopiowane pod nową nazwą do obecnego sejfu. Nic nie zostanie nadpisane ani uruchomione. Kontynuować?", "Choose a separate PSafe2 vault containing one folder. Files will be verified and copied under a new name into the current vault. Nothing is overwritten or executed. Continue?"),
+    "encrypted_import_password": ("Hasło importowanego sejfu", "Password of imported vault"),
+    "encrypted_import_label": ("Nowa nazwa folderu w bieżącym sejfie", "New folder name in current vault"),
+    "encrypted_import_done": ("Zaimportowano i zweryfikowano pliki: ", "Imported and verified files: "),
+    "package_scope": ("Wymagany osobny sejf z jednym folderem plików, bez skrótów i plików głównych.", "A separate single-folder vault is required, without shortcuts or root files."),
     "encrypted_folder": ("Szyfrowana kopia folderu", "Encrypted folder copy"),
     "encrypted_folder_notice": ("Utworzyć osobny sejf z folderem {label} ({count} plików)? Potrzebne będzie obecne hasło oraz inne, nowe hasło dla kopii. Oryginał pozostanie bez zmian.", "Create a separate vault with folder {label} ({count} files)? You need the current password and a different new password for the copy. Original remains unchanged."),
     "encrypted_folder_done": ("Nowy, niezależny sejf zweryfikowany i zapisany. Zachowaj jego osobne hasło.", "New independent vault verified and saved. Keep its separate password."),
@@ -373,7 +379,10 @@ class App:
             actions.pack(fill="x",pady=(0,8))
             self.button(actions,self.t("relocate"),self.relocate_selected).pack(side="left",padx=(0,6))
             self.button(actions,self.t("remove_folder"),self.remove_selected_folder).pack(side="left")
-            self.button(content,self.t("encrypted_folder"),self.encrypted_folder).pack(anchor="w",pady=(0,8))
+            transfer_actions=tk.Frame(content,bg="#101c2a")
+            transfer_actions.pack(fill="x",pady=(0,8))
+            self.button(transfer_actions,self.t("encrypted_folder"),self.encrypted_folder).pack(side="left",padx=(0,6))
+            self.button(transfer_actions,self.t("encrypted_import"),self.encrypted_import).pack(side="left")
         table = tk.Frame(content, bg="#101c2a")
         table.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(table, columns=("name", "kind"), show="headings", selectmode="browse")
@@ -674,6 +683,22 @@ class App:
         if parent and self.vault is v:
             self.start_job(lambda:v.export_folder(ident,parent),lambda target:self.info("success","\n"+str(target)))
 
+    def encrypted_import(self):
+        v = self.vault
+        if not isinstance(v, ChunkVault):
+            raise VaultError("legacy")
+        if not messagebox.askyesno("Paker Safe",self.t("encrypted_import_notice"),parent=self.root) or self.vault is not v:
+            return
+        path = filedialog.askopenfilename(parent=self.root,filetypes=[("Paker Safe 2","*.psafe2")])
+        if not path or self.vault is not v:
+            return
+        password = simpledialog.askstring("Paker Safe",self.t("encrypted_import_password"),show="*",parent=self.root)
+        if password is None or self.vault is not v:
+            return
+        label = simpledialog.askstring("Paker Safe",self.t("encrypted_import_label"),parent=self.root)
+        if label and self.vault is v:
+            self.start_job(lambda:import_encrypted_folder(v,path,password,label),lambda ids:self.info("encrypted_import_done",str(len(ids))))
+
     def encrypted_folder(self):
         v, ident = self.vault, self.selected()
         if not isinstance(v, ChunkVault):
@@ -870,6 +895,10 @@ def smoke_test():
                     check_copy.verify()
                 finally:
                     check_copy.close()
+                imported = import_encrypted_folder(app.vault,copied,"different synthetic package password","ImportedPackage")
+                if len(imported)!=2 or any(app.vault.items[i]["folder"][0]!="ImportedPackage" for i in imported):
+                    raise RuntimeError("encrypted import smoke")
+                app.vault.verify()
                 if not app.vault.relocate_file(ident,"Documents/moved.txt"):
                     raise RuntimeError("relocation smoke")
                 if app.vault.remove_folder(entries[0]) != 2 or ident not in app.vault.items:

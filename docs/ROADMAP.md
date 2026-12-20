@@ -52,3 +52,6 @@ Transactionally rename/move PSafe2 files and remove a selected top-level folder 
 
 ### 0.8.3-alpha — scoped encrypted transfer
 Copy a selected top-level folder into an independently encrypted PSafe2 with separate password and new identities, without plaintext staging. Supports manual encrypted package/profile transport; no automatic browser profile import, merge, or live synchronization.
+
+### 0.8.4-alpha — import encrypted package
+Receive an independently encrypted single-folder PSafe2 under a new label in an unlocked destination vault. Re-encrypt and verify in one transaction; reject overwriting, self-import, root files and shortcuts. Manual encrypted transport works both ways; automatic profile refresh and cloud reconciliation remain future work.
