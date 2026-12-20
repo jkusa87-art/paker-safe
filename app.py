@@ -6,9 +6,9 @@ import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from vault import Vault, VaultError
+from vault import Vault, VaultError, safe_name
 
-VERSION = "0.1.0-alpha"
+VERSION = "0.2.0-alpha"
 STRINGS = {
     "title": ("Prywatny pulpit", "Private desktop"),
     "locked": ("Sejf zablokowany", "Vault locked"),
@@ -21,7 +21,15 @@ STRINGS = {
     "password": ("Hasło sejfu (minimum 12 znaków przy tworzeniu)", "Vault password (at least 12 characters when creating)"),
     "repeat": ("Powtórz hasło", "Repeat password"),
     "mismatch": ("Hasła są różne.", "Passwords do not match."),
-    "import": ("Dodaj plik", "Import file"),
+    "import": ("Dodaj pliki", "Import files"),
+    "change_password": ("Zmień hasło", "Change password"),
+    "current_password": ("Obecne hasło", "Current password"),
+    "new_password": ("Nowe hasło (min. 12 znaków)", "New password (min. 12 characters)"),
+    "same_password": ("Wybierz inne hasło.", "Choose a different password."),
+    "password_warning": ("Starsze kopie sejfu nadal wymagają starego hasła. Utwórz nową kopię po zmianie. Kontynuować?", "Older vault backups still require the old password. Make a new backup after changing it. Continue?"),
+    "restore": ("Odtwórz kopię", "Restore backup"),
+    "restored": ("Kopia sprawdzona i odtworzona pod nową nazwą.", "Backup authenticated and restored under a new filename."),
+    "invalid_name": ("Nieobsługiwana nazwa pliku.", "Unsupported filename."),
     "export": ("Eksportuj plik", "Export file"),
     "addapp": ("Dodaj skrót Portable", "Add Portable shortcut"),
     "launch": ("Uruchom aplikację", "Launch app"),
@@ -127,6 +135,7 @@ class App:
             self.label(body, self.t("intro"), 15, "#ffffff").pack(pady=(70, 24), padx=15)
             self.button(body, self.t("new"), lambda: self.open_vault(True), True).pack(pady=5)
             self.button(body, self.t("open"), lambda: self.open_vault(False)).pack(pady=5)
+            self.button(body, self.t("restore"), self.restore_backup).pack(pady=5)
             self.label(body, self.t("cloud")).pack(pady=25)
             return
         body = tk.Frame(self.panel, bg="#101c2a")
@@ -135,7 +144,8 @@ class App:
         sidebar.pack(side="left", fill="y", padx=(0, 12))
         for key, action in [("import", self.import_file), ("export", self.export_file),
                             ("addapp", self.add_app), ("launch", self.launch),
-                            ("remove", self.remove), ("backup", self.backup)]:
+                            ("remove", self.remove), ("backup", self.backup),
+                            ("change_password", self.change_password)]:
             self.button(sidebar, self.t(key), action, key == "import").pack(fill="x", padx=9, pady=5)
         self.label(sidebar, self.t("cloud"), 10).pack(padx=10, pady=18)
         self.tree = ttk.Treeview(body, columns=("name", "kind"), show="headings", selectmode="browse")
@@ -182,10 +192,43 @@ class App:
 
     def import_file(self):
         v = self.vault
-        p = filedialog.askopenfilename(parent=self.root)
-        if p and self.vault is v:
-            v.import_file(p)
+        paths = filedialog.askopenfilenames(parent=self.root)
+        if paths and self.vault is v:
+            v.import_files(paths)
             self.render()
+
+    def change_password(self):
+        v = self.vault
+        if not messagebox.askyesno("Paker Safe", self.t("password_warning"), parent=self.root) or self.vault is not v:
+            return
+        old = simpledialog.askstring("Paker Safe", self.t("current_password"), show="*", parent=self.root)
+        if old is None or self.vault is not v:
+            return
+        new = simpledialog.askstring("Paker Safe", self.t("new_password"), show="*", parent=self.root)
+        if new is None or self.vault is not v:
+            return
+        confirm = simpledialog.askstring("Paker Safe", self.t("repeat"), show="*", parent=self.root)
+        if confirm is None or self.vault is not v:
+            return
+        if confirm != new:
+            self.error("mismatch")
+            return
+        v.change_password(old, new)
+        self.lock()
+        messagebox.showinfo("Paker Safe", self.t("success"), parent=self.root)
+
+    def restore_backup(self):
+        source = filedialog.askopenfilename(parent=self.root, filetypes=[("Paker Safe", "*.psafe")])
+        if not source:
+            return
+        password = simpledialog.askstring("Paker Safe", self.t("password"), show="*", parent=self.root)
+        if password is None:
+            return
+        target = filedialog.asksaveasfilename(parent=self.root, defaultextension=".psafe", filetypes=[("Paker Safe", "*.psafe")])
+        if not target:
+            return
+        Vault.restore_backup(source, target, password)
+        messagebox.showinfo("Paker Safe", self.t("restored"), parent=self.root)
 
     def add_app(self):
         v = self.vault
@@ -206,7 +249,8 @@ class App:
             raise VaultError("file")
         if not messagebox.askyesno("Paker Safe", self.t("exportwarn"), parent=self.root) or self.vault is not v:
             return
-        p = filedialog.asksaveasfilename(parent=self.root, initialfile=v.items[ident]["name"])
+        name = v.items[ident]["name"]
+        p = filedialog.asksaveasfilename(parent=self.root, initialfile=name if safe_name(name) else "export")
         if p and self.vault is v:
             v.export_file(ident, p)
             messagebox.showinfo("Paker Safe", self.t("success"), parent=self.root)

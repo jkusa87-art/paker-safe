@@ -1,6 +1,8 @@
 """Experimental, bounded, authenticated local vault. No network access."""
 import base64
 import hashlib
+import hmac
+import stat
 import json
 import os
 from pathlib import Path
@@ -27,11 +29,23 @@ def derive(password, salt):
 
 
 def read_limited(path, limit):
+    if not stat.S_ISREG(Path(path).stat().st_mode):
+        raise VaultError("file")
     with open(path, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise VaultError("file")
         data = f.read(limit + 1)
     if len(data) > limit:
         raise VaultError("size")
     return data
+
+
+def safe_name(name):
+    return isinstance(name, str) and bool(name) and name not in (".", "..") and not any(c in name for c in ("/", "\\", "\x00", ":"))
+
+
+def serialize(items):
+    return json.dumps({"version": 1, "items": items}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
 def atomic_write(path, data, exclusive=False):
@@ -141,8 +155,9 @@ class Vault:
             raise VaultError("locked")
         if len(self.items) > MAX_ITEMS:
             raise VaultError("size")
-        payload = json.dumps({"version": 1, "items": self.items},
-                             ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        payload = serialize(self.items)
+        if len(payload) + len(MAGIC) + 16 + 12 + 16 > MAX_CONTAINER:
+            raise VaultError("size")
         header = MAGIC + self.salt
         nonce = os.urandom(12)
         raw = header + nonce + AESGCM(self.key).encrypt(nonce, payload, header)
@@ -171,13 +186,66 @@ class Vault:
         return ident
 
     def import_file(self, path):
-        p = Path(path)
-        return self._add({"kind": "file", "name": p.name,
-                          "data": base64.b64encode(read_limited(p, MAX_FILE)).decode("ascii")})
+        return self.import_files([path])[0]
+
+    def import_files(self, paths):
+        """One all-or-nothing transaction; bound aggregate encoded size."""
+        if self.key is None:
+            raise VaultError("locked")
+        items, identifiers = dict(self.items), []
+        total = len(serialize(items)) + len(MAGIC) + 16 + 12 + 16
+        for path in paths:
+            if len(items) >= MAX_ITEMS:
+                raise VaultError("size")
+            p = Path(path)
+            if not safe_name(p.name):
+                raise VaultError("invalid_name")
+            ident = uuid.uuid4().hex
+            entry = {"kind": "file", "name": p.name,
+                     "data": base64.b64encode(read_limited(p, MAX_FILE)).decode("ascii")}
+            # Object members add their encoded bytes, plus a comma if not empty.
+            total += len(json.dumps({ident: entry}, ensure_ascii=False,
+                                    separators=(",", ":")).encode("utf-8")) - 2 + bool(items)
+            if total > MAX_CONTAINER:
+                raise VaultError("size")
+            items[ident] = entry
+            identifiers.append(ident)
+        if identifiers:
+            self._change(items)
+        return identifiers
+
+    def change_password(self, old_password, new_password):
+        """Authenticate again, rotate the salt/key and atomically rewrite v1."""
+        if self.key is None:
+            raise VaultError("locked")
+        if not hmac.compare_digest(self.key, derive(old_password, self.salt)):
+            raise VaultError("authentication")
+        if len(new_password) < 12:
+            raise VaultError("password_length")
+        if new_password == old_password:
+            raise VaultError("same_password")
+        old_key, old_salt = self.key, self.salt
+        new_salt = os.urandom(16)
+        new_key = derive(new_password, new_salt)
+        self.key, self.salt = new_key, new_salt
+        try:
+            self.save()
+        except BaseException:
+            self.key, self.salt = old_key, old_salt
+            raise
+
+    @classmethod
+    def restore_backup(cls, source, target, password):
+        """Authenticate the snapshot, copy without overwriting another vault."""
+        v = cls.open(source, password)
+        try:
+            v.backup(target)
+        finally:
+            v.close()
 
     def add_app(self, path):
         p = Path(path).resolve(strict=True)
-        if p.suffix.lower() != ".exe" or not p.is_file():
+        if p.suffix.lower() != ".exe" or not p.is_file() or not safe_name(p.stem):
             raise VaultError("exe")
         return self._add({"kind": "app", "name": p.stem, "path": str(p)})
 

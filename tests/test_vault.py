@@ -125,5 +125,91 @@ class VaultTests(unittest.TestCase):
         with self.assertRaisesRegex(VaultError, "locked"):
             self.v.save()
 
+    def test_batch_import(self):
+        files = [self.dir / "one.txt", self.dir / "ő żółć.txt"]
+        for p in files:
+            p.write_bytes(p.name.encode())
+        ids = self.v.import_files(files)
+        self.assertEqual(len(ids), 2)
+        self.v.close()
+        self.v = Vault.open(self.path, PASSWORD)
+        self.assertEqual([self.v.items[i]["name"] for i in ids], [p.name for p in files])
+
+    def test_batch_import_failure_is_atomic(self):
+        p = self.dir / "one.txt"
+        p.write_bytes(b"one")
+        raw = self.path.read_bytes()
+        with self.assertRaises(FileNotFoundError):
+            self.v.import_files([p, self.dir / "missing"])
+        self.assertEqual(self.v.items, {})
+        self.assertEqual(self.path.read_bytes(), raw)
+
+    def test_batch_size_limit_is_atomic(self):
+        p = self.dir / "one.txt"
+        p.write_bytes(b"one" * 100)
+        raw = self.path.read_bytes()
+        with patch("vault.MAX_CONTAINER", 800):
+            with self.assertRaisesRegex(VaultError, "size"):
+                self.v.import_files([p, p])
+        self.assertEqual(self.v.items, {})
+        self.assertEqual(self.path.read_bytes(), raw)
+
+    def test_password_change(self):
+        p = self.dir / "one.txt"
+        p.write_bytes(b"one")
+        ident = self.v.import_file(p)
+        previous_salt = self.v.salt
+        new = "a different long passphrase"
+        self.v.change_password(PASSWORD, new)
+        self.assertNotEqual(self.v.salt, previous_salt)
+        self.v.close()
+        with self.assertRaisesRegex(VaultError, "authentication"):
+            Vault.open(self.path, PASSWORD)
+        self.v = Vault.open(self.path, new)
+        self.assertIn(ident, self.v.items)
+
+    def test_password_change_requires_old_password(self):
+        raw = self.path.read_bytes()
+        with self.assertRaisesRegex(VaultError, "authentication"):
+            self.v.change_password("invalid old", "a different long passphrase")
+        self.assertEqual(raw, self.path.read_bytes())
+
+    def test_password_change_rollback(self):
+        raw, key, salt = self.path.read_bytes(), self.v.key, self.v.salt
+        with patch("vault.atomic_write", side_effect=OSError("disk")):
+            with self.assertRaises(OSError):
+                self.v.change_password(PASSWORD, "a different long passphrase")
+        self.assertEqual((self.v.key, self.v.salt, self.path.read_bytes()), (key, salt, raw))
+
+    def test_restore_backup_no_overwrite_and_authentication(self):
+        backup = self.dir / "backup.psafe"
+        dest = self.dir / "restored.psafe"
+        self.v.backup(backup)
+        with self.assertRaisesRegex(VaultError, "authentication"):
+            Vault.restore_backup(backup, dest, "incorrect password")
+        self.assertFalse(dest.exists())
+        Vault.restore_backup(backup, dest, PASSWORD)
+        self.assertEqual(dest.read_bytes(), backup.read_bytes())
+        with self.assertRaises(FileExistsError):
+            Vault.restore_backup(backup, dest, PASSWORD)
+
+    def test_old_backup_requires_old_password_after_rotation(self):
+        backup = self.dir / "backup.psafe"
+        self.v.backup(backup)
+        self.v.change_password(PASSWORD, "a different long passphrase")
+        old = Vault.open(backup, PASSWORD)
+        old.close()
+        with self.assertRaisesRegex(VaultError, "authentication"):
+            Vault.open(backup, "a different long passphrase")
+
+    def test_same_password_rejected(self):
+        with self.assertRaisesRegex(VaultError, "same_password"):
+            self.v.change_password(PASSWORD, PASSWORD)
+
+    def test_empty_batch_no_rewrite(self):
+        raw = self.path.read_bytes()
+        self.assertEqual(self.v.import_files([]), [])
+        self.assertEqual(self.path.read_bytes(), raw)
+
 if __name__ == "__main__":
     unittest.main()
