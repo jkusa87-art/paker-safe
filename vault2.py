@@ -104,6 +104,11 @@ class ChunkVault:
 
     @classmethod
     def open(cls, path, password):
+        return cls._open_using(path,lambda salt,vid:derive(password,salt))
+
+    @classmethod
+    def _open_using(cls, path, key_provider):
+        """Internal authenticated open; key provider must bind the vault identity."""
         v = cls(path)
         try:
             regular(v.path)
@@ -116,7 +121,9 @@ class ChunkVault:
             if not row or not all(isinstance(x, bytes) for x in row) or len(row[0]) != 16 or len(row[1]) != 16:
                 raise VaultError("format")
             v.salt, v.vid, blob = row
-            v.key = derive(password, v.salt)
+            v.key = key_provider(v.salt,v.vid)
+            if not isinstance(v.key,bytes) or len(v.key)!=32:
+                raise VaultError("authentication")
             plain = unseal(v.key, blob, manifest_aad(v.vid, v.salt))
             obj = json.loads(plain)
             if obj["version"] != 2 or not isinstance(obj["items"], dict) or len(obj["items"]) > MAX_ITEMS:
@@ -313,10 +320,15 @@ class ChunkVault:
         self._check()
         if not hmac.compare_digest(self.key, derive(old, self.salt)):
             raise VaultError("authentication")
-        if len(new)<12:
-            raise VaultError("password_length")
         if old == new:
             raise VaultError("same_password")
+        self._rotate_key(new)
+
+    def _rotate_key(self,new):
+        """Internal: must only be invoked after password or recovery authentication."""
+        self._check()
+        if len(new)<12:
+            raise VaultError("password_length")
         self.verify()
         salt = os.urandom(16)
         key = derive(new, salt)

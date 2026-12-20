@@ -14,10 +14,21 @@ from vault2 import ChunkVault, vault_type
 from transfers import migrate_legacy, create_snapshot
 from drive import DriveError, authorize
 from operations import Task
+from recovery import create_kit, recover_copy
 
-VERSION = "0.6.0-alpha"
+VERSION = "0.7.0-alpha"
 STRINGS = {
     "title": ("Prywatny pulpit", "Private desktop"),
+    "make_recovery": ("Klucz awaryjny", "Recovery kit"),
+    "recover": ("Odzyskaj sejf", "Recover vault"),
+    "recovery_notice": ("Zapiszesz zaszyfrowany plik PSafeK i otrzymasz jednorazowo wyświetlony kod. Do odzyskania potrzebujesz obu oraz kopii sejfu. Przechowuj kod oddzielnie od pliku. Zmiana hasła wymaga nowego zestawu. Kontynuować?", "Save an encrypted PSafeK file and receive a code displayed once. Recovery requires both and a vault copy. Store the code separately from the file. Password changes require a new kit. Continue?"),
+    "recovery_display": ("Zapisz ten kod bezpiecznie, osobno od pliku PSafeK. Nie zostanie zapisany przez program ani ponownie wyświetlony.", "Store this code securely, separately from the PSafeK file. The app does not save or redisplay it."),
+    "recovery_prompt": ("Kod awaryjny z zestawu PSafeK", "Recovery code from the PSafeK kit"),
+    "recovery_code": ("Nieprawidłowy format kodu awaryjnego.", "Invalid recovery code format."),
+    "recovery_mismatch": ("Zestaw nie pasuje do tego sejfu lub jego wersji hasła.", "Kit does not match this vault or password generation."),
+    "recovery_done": ("Odzyskano i zweryfikowano nową kopię. Oryginał zachowany. Utwórz nowy zestaw awaryjny.", "New copy recovered and verified. Original preserved. Create a new recovery kit."),
+    "recovery_close": ("Zamknij kod", "Close code"),
+
     "working": ("Przetwarzanie…", "Working…"),
     "authenticating": ("Uwierzytelnianie", "Authenticating"),
     "reading": ("Odczyt", "Reading"),
@@ -50,7 +61,7 @@ STRINGS = {
     "current_password": ("Obecne hasło", "Current password"),
     "new_password": ("Nowe hasło (min. 12 znaków)", "New password (min. 12 characters)"),
     "same_password": ("Wybierz inne hasło.", "Choose a different password."),
-    "password_warning": ("Starsze kopie sejfu nadal wymagają starego hasła. Utwórz nową kopię po zmianie. Kontynuować?", "Older vault backups still require the old password. Make a new backup after changing it. Continue?"),
+    "password_warning": ("Starsze kopie sejfu nadal wymagają starego hasła. Zestaw awaryjny nie pasuje do nowej wersji. Utwórz nową kopię i zestaw. Kontynuować?", "Older backups still require the old password. The recovery kit will not match the new generation. Make a new backup and kit. Continue?"),
     "restore": ("Odtwórz kopię", "Restore backup"),
     "migrate": ("Przenieś stary sejf do PSafe2", "Migrate legacy vault to PSafe2"),
     "migration_done": ("Nowy sejf zweryfikowano. Oryginał zachowany.", "New vault verified. Original preserved."),
@@ -278,6 +289,7 @@ class App:
         if self.vault:
             self.button(bar, self.t("lock"), self.lock).pack(side="right", padx=8)
             self.button(bar, self.t("snapshot"), self.snapshot).pack(side="right", padx=8)
+            self.button(bar, self.t("make_recovery"), self.make_recovery).pack(side="right", padx=8)
         cloudbar=tk.Frame(self.panel,bg="#172a3d")
         cloudbar.pack(fill="x",padx=28,pady=4)
         if self.drive_pending:
@@ -297,6 +309,7 @@ class App:
             self.button(body, self.t("open"), lambda: self.open_vault(False)).pack(pady=5)
             self.button(body, self.t("restore"), self.restore_backup).pack(pady=5)
             self.button(body, self.t("migrate"), self.migrate).pack(pady=5)
+            self.button(body, self.t("recover"), self.recover).pack(pady=5)
             self.label(body, self.t("cloud")).pack(pady=25)
             return
         body = tk.Frame(self.panel, bg="#101c2a")
@@ -373,6 +386,9 @@ class App:
         self.start_job(lambda:(ChunkVault.create if create else vault_type(path).open)(path,pwd),accept)
 
     def lock(self):
+        if getattr(self,"recovery_dialog",None):
+            self.recovery_dialog.destroy()
+            self.recovery_dialog=None
         if self.job:
             if not self.lock_after_job:
                 self.lock_after_job=True
@@ -484,6 +500,61 @@ class App:
         target=filedialog.asksaveasfilename(parent=self.root,defaultextension=ext,filetypes=[("Paker Safe","*"+ext)])
         if target and self.drive is client:
             self.start_job(lambda:client.restore_snapshot(record["id"],target,pwd),lambda _:self.info("restored"))
+
+    def make_recovery(self):
+        v=self.vault
+        if not isinstance(v,ChunkVault):
+            raise VaultError("legacy")
+        if not messagebox.askyesno("Paker Safe",self.t("recovery_notice"),parent=self.root) or self.vault is not v:
+            return
+        pwd=simpledialog.askstring("Paker Safe",self.t("current_password"),show="*",parent=self.root)
+        if pwd is None or self.vault is not v:
+            return
+        target=filedialog.asksaveasfilename(parent=self.root,defaultextension=".psafek",filetypes=[("Paker Recovery","*.psafek")])
+        if target and self.vault is v:
+            self.start_job(lambda:create_kit(v,pwd,target),self.show_recovery_code)
+
+    def show_recovery_code(self,code):
+        if not self.vault:
+            return
+        window=tk.Toplevel(self.root)
+        self.recovery_dialog=window
+        window.title(self.t("make_recovery"))
+        window.transient(self.root)
+        window.geometry("760x210")
+        tk.Label(window,text=self.t("recovery_display"),wraplength=700,justify="left").pack(padx=18,pady=16)
+        # Read-only, manually selectable; no clipboard writes or logs by the app.
+        codebox=ttk.Entry(window,width=72,font=("Consolas",13))
+        codebox.insert(0,code)
+        codebox.configure(state="readonly")
+        codebox.pack(padx=18,pady=12)
+        tk.Button(window,text=self.t("recovery_close"),command=window.destroy).pack(pady=12)
+        window.grab_set()
+        self.root.wait_window(window)
+        self.recovery_dialog=None
+
+    def recover(self):
+        source=filedialog.askopenfilename(parent=self.root,filetypes=[("Paker Safe 2","*.psafe2")])
+        if not source:
+            return
+        kit=filedialog.askopenfilename(parent=self.root,filetypes=[("Paker Recovery","*.psafek")])
+        if not kit:
+            return
+        code=simpledialog.askstring("Paker Safe",self.t("recovery_prompt"),show="*",parent=self.root)
+        if code is None:
+            return
+        pwd=simpledialog.askstring("Paker Safe",self.t("new_password"),show="*",parent=self.root)
+        if pwd is None:
+            return
+        confirm=simpledialog.askstring("Paker Safe",self.t("repeat"),show="*",parent=self.root)
+        if confirm is None:
+            return
+        if confirm!=pwd:
+            self.error("mismatch")
+            return
+        target=filedialog.asksaveasfilename(parent=self.root,defaultextension=".psafe2",filetypes=[("Paker Safe 2","*.psafe2")])
+        if target:
+            self.start_job(lambda:recover_copy(source,kit,code,target,pwd),lambda _:self.info("recovery_done"))
 
     def migrate(self):
         source = filedialog.askopenfilename(parent=self.root, filetypes=[("Paker Safe 1", "*.psafe")])

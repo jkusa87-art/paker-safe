@@ -334,3 +334,10 @@ Ran 9 tests in 7.318s
 
 OK
 ```
+
+## 0.7.0-alpha – offline recovery
+
+- Previous 0.6.0-alpha GitHub Actions run 50610916644: Windows and Ubuntu jobs succeeded.
+- Local regression: `python -m unittest discover -s tests -v` — 77 tests passed (83.254 s).
+- New recovery tests: canonical code, wrong password/code, mutated kit, mismatched vault/generation, corrupted vault, preservation of original, no overwrite, cancellation and recovery of a matching older snapshot.
+- Interactive Windows UI, live Google Drive and independent security audit remain unverified. These results do not establish protection against a compromised host.

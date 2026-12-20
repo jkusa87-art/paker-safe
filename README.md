@@ -1,5 +1,5 @@
 # Paker Safe – Private Desktop
-**0.6.0-alpha – experimental source preview / eksperymentalna wersja źródłowa.**
+**0.7.0-alpha – experimental source preview / eksperymentalna wersja źródłowa.**
 
 PL | Prywatny pulpit z lokalnym szyfrowanym sejfem. Nie jest piaskownicą ani maszyną wirtualną. Nie przechowuj jedynej kopii ważnych plików. Brak audytu zewnętrznego i interaktywnych testów Windows.
 
@@ -27,7 +27,7 @@ Tests: `python -m unittest discover -s tests -v`.
 - Wyszukiwanie nazw i ścieżek wewnątrz odblokowanego sejfu, skrót Ctrl+L do blokady.
 - Duże operacje w tle, wskaźnik etapu i przetworzonych MiB, anulowanie w bezpiecznych punktach. Blokada i wyjście czekają na bezpieczne zakończenie.
 - Eksport nie zastępuje istniejących plików. Import NIE usuwa oryginału.
-- Zapomnianego hasła nie można odzyskać. Kopia kontenera wymaga tego samego hasła.
+- Opcjonalny zestaw awaryjny dla PSafe2: zaszyfrowany plik PSafeK i osobny losowy kod. Odzyskuje nową kopię z nowym hasłem, bez nadpisywania oryginału. Bez hasła lub wcześniej przygotowanego kompletnego zestawu odzyskanie nie jest możliwe.
 
 ## EN — current capabilities
 - AES-256-GCM and Argon2id vault, including encrypted filenames.
@@ -41,7 +41,7 @@ Tests: `python -m unittest discover -s tests -v`.
 - Search filenames and paths in the unlocked vault; Ctrl+L locks.
 - Background operations with phase/processed MiB display and cooperative cancellation. Lock and exit defer until safe stop.
 - Export refuses to overwrite existing files. Import does not delete the original.
-- No forgotten-password recovery; backup requires the passphrase in use when it was created.
+- Optional PSafe2 recovery kit: encrypted PSafeK file and separate random recovery code. Restores a new copy with a new password without overwriting the original. Without the password or complete previously generated kit, recovery is unavailable.
 
 See [security architecture](docs/SECURITY.md), [technical roadmap](docs/ROADMAP.md) and [test results](docs/TESTS.md).
 
@@ -56,3 +56,11 @@ PL: w Google Cloud Console włącz Drive API, skonfiguruj ekran zgody OAuth, uż
 EN: enable Drive API, configure the OAuth consent screen/test users and create a Desktop app OAuth client in Google Cloud Console. Download its JSON to a private directory outside the repository. Connect via Paker Safe and authorize drive.file in the system browser. Upload an unlocked vault as a new snapshot; restore from the locked screen into a new local file. The app drops its in-memory access token on vault lock/disconnect. No persistent token, background sync, cloud deletion, or automatic reattempt after a network failure. Cloud credentials and end-to-end live API testing are not yet configured or performed; simulated API tests only. Large transfers run in the background; cancellation is cooperative and can wait for a network request or atomic commit. Check Google Drive after cancellation because a remote copy may already exist. The resumable-upload protocol is used for chunks; resuming interrupted sessions across runs is not implemented. You may need basic OAuth app verification before wider distribution.
 
 Google documentation: https://developers.google.com/identity/protocols/oauth2/native-app ; https://developers.google.com/workspace/drive/api/guides/api-specific-auth ; https://developers.google.com/workspace/drive/api/guides/manage-uploads
+
+### Odzyskiwanie awaryjne / Offline recovery
+1. W odblokowanym PSafe2 wybierz Klucz awaryjny / Recovery kit i ponownie podaj obecne hasło. Zapisz plik PSafeK pod nową nazwą.
+2. Zapisz wyświetlony 52-znakowy kod (grupy oddzielone myślnikami) w niezależnym bezpiecznym miejscu. Nie przechowuj kodu razem z plikiem PSafeK. Program nie zapisuje sekretu ani nie umieszcza go automatycznie w schowku.
+3. Jeżeli zapomnisz hasła, wybierz Odzyskaj sejf / Recover vault na ekranie zablokowanym. Wskaż oryginał lub pasującą kopię PSafe2, PSafeK, kod oraz nowe hasło i nowy plik docelowy. Weryfikacja obejmuje wszystkie fragmenty.
+4. Po zmianie hasła lub odzyskaniu utwórz nowy zestaw. Stary zestaw nadal może odszyfrować pasujące wcześniejsze kopie. Można utworzyć kilka zestawów dla tej samej wersji hasła; wszystkie są wtedy ważne. Nie publikuj kodu/PSafeK w GitHub, e-mailu ani komunikatorze.
+
+English: open an unlocked PSafe2, reauthenticate, save a new PSafeK and securely record the displayed code separately. To recover, select a matching original/backup, kit, code, new password and a new destination. Original unchanged; new output verified. Both pieces together grant full decryption access to matching snapshots. A password change invalidates kits for the current generation, not older snapshots. No external service or master backdoor. If the code dialog is closed or cancelled before recording, create a new kit. Test recovery using a disposable vault before relying on it.

@@ -16,3 +16,6 @@ build/
 client_secret*.json
 oauth-client*.json
 token*.json
+
+# Recovery capsules (private even when encrypted)
+*.psafek
