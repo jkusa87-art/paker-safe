@@ -1,5 +1,6 @@
 """Paker Safe – experimental desktop application."""
 import os
+import sqlite3
 from pathlib import Path
 import subprocess
 import time
@@ -7,8 +8,9 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from vault import Vault, VaultError, safe_name
+from vault2 import ChunkVault, vault_type
 
-VERSION = "0.2.0-alpha"
+VERSION = "0.3.0-alpha"
 STRINGS = {
     "title": ("Prywatny pulpit", "Private desktop"),
     "locked": ("Sejf zablokowany", "Vault locked"),
@@ -31,6 +33,12 @@ STRINGS = {
     "restored": ("Kopia sprawdzona i odtworzona pod nową nazwą.", "Backup authenticated and restored under a new filename."),
     "invalid_name": ("Nieobsługiwana nazwa pliku.", "Unsupported filename."),
     "export": ("Eksportuj plik", "Export file"),
+    "folder": ("Dodaj folder", "Import folder"),
+    "export_tree": ("Eksportuj wszystkie pliki", "Export all files"),
+    "duplicate_path": ("Powtarzające się ścieżki. Wyeksportuj pliki osobno.", "Duplicate paths. Export files individually."),
+    "verified": ("Sprawdzono integralność wszystkich fragmentów.", "All chunks authenticated."),
+    "verify": ("Sprawdź integralność", "Verify integrity"),
+    "legacy": ("Funkcja dostępna w nowych sejfach PSafe2.", "Available in new PSafe2 vaults."),
     "addapp": ("Dodaj skrót Portable", "Add Portable shortcut"),
     "launch": ("Uruchom aplikację", "Launch app"),
     "remove": ("Usuń z sejfu", "Remove from vault"),
@@ -45,7 +53,7 @@ STRINGS = {
     "removeask": ("Usunąć wybraną pozycję z sejfu? Kopie zewnętrzne pozostaną.", "Remove selected item from vault? External copies remain."),
     "success": ("Zapisano.", "Saved."),
     "err": ("Nie wykonano operacji", "Operation failed"),
-    "size": ("Przekroczono limit: plik 16 MiB, kontener 64 MiB lub 1000 pozycji.", "Limit exceeded: 16 MiB/file, 64 MiB/container or 1000 items."),
+    "size": ("Przekroczono limit wybranego formatu sejfu.", "Vault format limit exceeded."),
     "busy": ("Sejf jest już otwarty albo blokada jest niedostępna.", "Vault is already open or its lock is unavailable."),
     "password_length": ("Hasło musi mieć co najmniej 12 znaków.", "Password must contain at least 12 characters."),
     "authentication": ("Niepoprawne hasło lub uszkodzony sejf.", "Wrong password or damaged vault."),
@@ -66,8 +74,8 @@ class App:
         self.root, self.lang, self.vault = root, 0, None
         self.last = time.monotonic()
         root.title("Paker Safe – " + VERSION)
-        root.geometry("1000x660")
-        root.minsize(800, 560)
+        root.geometry("1050x780")
+        root.minsize(840, 720)
         root.configure(bg="#101c2a")
         style = ttk.Style(root)
         style.theme_use("clam")
@@ -106,7 +114,7 @@ class App:
             action()
         except VaultError as e:
             self.error(str(e) if str(e) in STRINGS else "generic")
-        except (OSError, ValueError, KeyError):
+        except (OSError, ValueError, KeyError, sqlite3.Error):
             self.error("generic")
 
     def error(self, key):
@@ -145,8 +153,9 @@ class App:
         for key, action in [("import", self.import_file), ("export", self.export_file),
                             ("addapp", self.add_app), ("launch", self.launch),
                             ("remove", self.remove), ("backup", self.backup),
-                            ("change_password", self.change_password)]:
-            self.button(sidebar, self.t(key), action, key == "import").pack(fill="x", padx=9, pady=5)
+                            ("change_password", self.change_password), ("folder", self.import_folder),
+                            ("export_tree", self.export_tree), ("verify", self.verify)]:
+            self.button(sidebar, self.t(key), action, key == "import").pack(fill="x", padx=9, pady=3)
         self.label(sidebar, self.t("cloud"), 10).pack(padx=10, pady=18)
         self.tree = ttk.Treeview(body, columns=("name", "kind"), show="headings", selectmode="browse")
         self.tree.heading("name", text=self.t("name"))
@@ -158,7 +167,7 @@ class App:
         scroll.pack(side="right", fill="y")
         self.tree.pack(side="left", fill="both", expand=True)
         for ident, entry in sorted(self.vault.items.items(), key=lambda x: x[1]["name"].casefold()):
-            self.tree.insert("", "end", iid=ident, values=(entry["name"], self.t(entry["kind"])))
+            self.tree.insert("", "end", iid=ident, values=("/".join([*entry.get("folder", []), entry["name"]]), self.t(entry["kind"])))
         self.label(self.panel, self.t("footer"), 10).pack(anchor="w", padx=28, pady=(0, 14))
 
     def toggle(self):
@@ -167,7 +176,10 @@ class App:
 
     def open_vault(self, create):
         choose = filedialog.asksaveasfilename if create else filedialog.askopenfilename
-        path = choose(parent=self.root, defaultextension=".psafe", filetypes=[("Paker Safe", "*.psafe")])
+        types = [("Paker Safe 2", "*.psafe2")] if create else [("Paker Safe 2", "*.psafe2"), ("Paker Safe 1", "*.psafe")]
+        path = choose(parent=self.root, defaultextension=".psafe2", filetypes=types)
+        if create and path and Path(path).suffix.lower() != ".psafe2":
+            path += ".psafe2"
         if not path:
             return
         pwd = simpledialog.askstring("Paker Safe", self.t("password"), show="*", parent=self.root)
@@ -180,7 +192,7 @@ class App:
             if pwd != confirm:
                 self.error("mismatch")
                 return
-        self.vault = (Vault.create if create else Vault.open)(path, pwd)
+        self.vault = (ChunkVault.create if create else vault_type(path).open)(path, pwd)
         self.activity()
         self.render()
 
@@ -196,6 +208,32 @@ class App:
         if paths and self.vault is v:
             v.import_files(paths)
             self.render()
+
+    def import_folder(self):
+        v = self.vault
+        if not isinstance(v, ChunkVault):
+            raise VaultError("legacy")
+        folder = filedialog.askdirectory(parent=self.root)
+        if folder and self.vault is v:
+            v.import_folder(folder)
+            self.render()
+
+    def export_tree(self):
+        v = self.vault
+        if not isinstance(v, ChunkVault):
+            raise VaultError("legacy")
+        if not messagebox.askyesno("Paker Safe", self.t("exportwarn"), parent=self.root) or self.vault is not v:
+            return
+        parent = filedialog.askdirectory(parent=self.root)
+        if parent and self.vault is v:
+            target = v.export_tree(parent)
+            messagebox.showinfo("Paker Safe", self.t("success") + "\n" + str(target), parent=self.root)
+
+    def verify(self):
+        if not isinstance(self.vault, ChunkVault):
+            raise VaultError("legacy")
+        self.vault.verify()
+        messagebox.showinfo("Paker Safe", self.t("verified"), parent=self.root)
 
     def change_password(self):
         v = self.vault
@@ -218,16 +256,18 @@ class App:
         messagebox.showinfo("Paker Safe", self.t("success"), parent=self.root)
 
     def restore_backup(self):
-        source = filedialog.askopenfilename(parent=self.root, filetypes=[("Paker Safe", "*.psafe")])
+        source = filedialog.askopenfilename(parent=self.root, filetypes=[("Paker Safe 2", "*.psafe2"), ("Paker Safe 1", "*.psafe")])
         if not source:
             return
         password = simpledialog.askstring("Paker Safe", self.t("password"), show="*", parent=self.root)
         if password is None:
             return
-        target = filedialog.asksaveasfilename(parent=self.root, defaultextension=".psafe", filetypes=[("Paker Safe", "*.psafe")])
+        kind = vault_type(source)
+        ext = ".psafe2" if kind is ChunkVault else ".psafe"
+        target = filedialog.asksaveasfilename(parent=self.root, defaultextension=ext, filetypes=[("Paker Safe", "*" + ext)])
         if not target:
             return
-        Vault.restore_backup(source, target, password)
+        kind.restore_backup(source, target, password)
         messagebox.showinfo("Paker Safe", self.t("restored"), parent=self.root)
 
     def add_app(self):
@@ -277,7 +317,8 @@ class App:
 
     def backup(self):
         v = self.vault
-        p = filedialog.asksaveasfilename(parent=self.root, defaultextension=".psafe", filetypes=[("Paker Safe", "*.psafe")])
+        ext = ".psafe2" if isinstance(v, ChunkVault) else ".psafe"
+        p = filedialog.asksaveasfilename(parent=self.root, defaultextension=ext, filetypes=[("Paker Safe", "*" + ext)])
         if p and self.vault is v:
             v.backup(p)
             messagebox.showinfo("Paker Safe", self.t("success"), parent=self.root)

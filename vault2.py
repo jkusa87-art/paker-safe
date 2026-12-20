@@ -1,0 +1,367 @@
+"""Experimental v2: SQLite transaction container, authenticated encrypted chunks."""
+import hmac
+import json
+import os
+from pathlib import Path
+import sqlite3
+import stat
+import shutil
+import tempfile
+import uuid
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from vault import Vault, VaultError, FileLock, derive, safe_name
+
+CHUNK = 1024 * 1024
+MAX_ITEMS = 10000
+MAX_FILE = 1 << 40  # explicit 1 TiB bound; actual storage and performance vary
+MAX_MANIFEST = 16 * 1024 * 1024
+SCHEMA = {
+    "meta": "CREATE TABLE meta (id INTEGER PRIMARY KEY CHECK(id=1), salt BLOB NOT NULL, vid BLOB NOT NULL, blob BLOB NOT NULL)",
+    "chunks": "CREATE TABLE chunks (fid TEXT NOT NULL, seq INTEGER NOT NULL, blob BLOB NOT NULL, PRIMARY KEY(fid,seq)) WITHOUT ROWID",
+}
+
+
+def seal(key, data, aad):
+    nonce = os.urandom(12)
+    return nonce + AESGCM(key).encrypt(nonce, data, aad)
+
+
+def unseal(key, raw, aad):
+    if not isinstance(raw, bytes) or len(raw) < 28:
+        raise VaultError("authentication")
+    try:
+        return AESGCM(key).decrypt(raw[:12], raw[12:], aad)
+    except InvalidTag as e:
+        raise VaultError("authentication") from e
+
+
+def manifest_aad(vid, salt):
+    return b"PKSAFE2-manifest\0" + vid + salt
+
+
+def chunk_aad(vid, ident, seq):
+    return b"PKSAFE2-chunk\0" + vid + bytes.fromhex(ident) + seq.to_bytes(8, "big")
+
+
+def portable_name(name):
+    if not safe_name(name) or name[-1] in ". " or any(ord(c)<32 or c in '<>"|?*' for c in name):
+        return False
+    return name.split(".")[0].upper() not in {"CON","PRN","AUX","NUL",*(f"COM{i}" for i in range(1,10)),*(f"LPT{i}" for i in range(1,10))}
+
+
+def regular(path):
+    if path.is_symlink() or not stat.S_ISREG(path.stat().st_mode):
+        raise VaultError("file")
+
+
+class ChunkVault:
+    def __init__(self, path):
+        self.path = Path(path).resolve()
+        self.lock = FileLock(self.path)
+        self.db = None
+        self.key = None
+        self.salt = self.vid = None
+        self.items = {}
+
+    def _connect(self):
+        # mode=rw refuses accidental creation for an invalid path.
+        self.db = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True, timeout=1)
+        self.db.execute("PRAGMA trusted_schema=OFF")
+        self.db.execute("PRAGMA secure_delete=ON")
+        self.db.execute("PRAGMA locking_mode=EXCLUSIVE")
+        self.db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, MAX_MANIFEST + 1024)
+        self.db.setlimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH, 100000)
+
+    @classmethod
+    def create(cls, path, password):
+        if len(password) < 12:
+            raise VaultError("password_length")
+        v = cls(path)
+        created = False
+        try:
+            fd = os.open(v.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            os.close(fd)
+            created = True
+            v._connect()
+            v.db.execute("PRAGMA journal_mode=DELETE")
+            v.db.execute("PRAGMA synchronous=FULL")
+            v.vid, v.salt = os.urandom(16), os.urandom(16)
+            v.key = derive(password, v.salt)
+            with v.db:
+                for ddl in SCHEMA.values():
+                    v.db.execute(ddl)
+                v.db.execute("INSERT INTO meta VALUES (1,?,?,?)",
+                             (v.salt, v.vid, v._encode({})))
+            return v
+        except BaseException:
+            v.close()
+            if created:
+                v.path.unlink(missing_ok=True)
+            raise
+
+    @classmethod
+    def open(cls, path, password):
+        v = cls(path)
+        try:
+            regular(v.path)
+            v._connect()
+            schema = dict(v.db.execute("SELECT name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"))
+            if schema != SCHEMA or v.db.execute("PRAGMA journal_mode").fetchone()[0] != "delete":
+                raise VaultError("format")
+            v.db.execute("PRAGMA synchronous=FULL")
+            row = v.db.execute("SELECT salt,vid,blob FROM meta WHERE id=1").fetchone()
+            if not row or not all(isinstance(x, bytes) for x in row) or len(row[0]) != 16 or len(row[1]) != 16:
+                raise VaultError("format")
+            v.salt, v.vid, blob = row
+            v.key = derive(password, v.salt)
+            plain = unseal(v.key, blob, manifest_aad(v.vid, v.salt))
+            obj = json.loads(plain)
+            if obj["version"] != 2 or not isinstance(obj["items"], dict) or len(obj["items"]) > MAX_ITEMS:
+                raise VaultError("format")
+            for ident, entry in obj["items"].items():
+                if uuid.UUID(ident).hex != ident or not portable_name(entry["name"]):
+                    raise VaultError("format")
+                if entry["kind"] == "file":
+                    if type(entry["size"]) is not int or not 0 <= entry["size"] <= MAX_FILE:
+                        raise VaultError("format")
+                    if not isinstance(entry["folder"], list) or not all(portable_name(x) for x in entry["folder"]):
+                        raise VaultError("format")
+                elif entry["kind"] == "app":
+                    if not isinstance(entry["path"], str):
+                        raise VaultError("format")
+                else:
+                    raise VaultError("format")
+            v.items = obj["items"]
+            return v
+        except (sqlite3.Error, ValueError, KeyError, TypeError, AttributeError) as e:
+            v.close()
+            raise VaultError("format") from e
+        except BaseException:
+            v.close()
+            raise
+
+    def _check(self):
+        if self.key is None:
+            raise VaultError("locked")
+
+    def _encode(self, items, key=None, salt=None):
+        data = json.dumps({"version": 2, "items": items}, ensure_ascii=False, separators=(",", ":")).encode()
+        if len(data) > MAX_MANIFEST or len(items) > MAX_ITEMS:
+            raise VaultError("size")
+        return seal(key if key is not None else self.key, data,
+                    manifest_aad(self.vid, salt if salt is not None else self.salt))
+
+    def _save(self, items):
+        self.db.execute("UPDATE meta SET blob=? WHERE id=1", (self._encode(items),))
+
+    def _import(self, entries):
+        self._check()
+        items, identifiers = dict(self.items), []
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            for path, folder in entries:
+                p = Path(path)
+                if len(items) >= MAX_ITEMS or not all(portable_name(x) for x in [*folder, p.name]):
+                    raise VaultError("invalid_name" if len(items)<MAX_ITEMS else "size")
+                regular(p)
+                ident, size = uuid.uuid4().hex, 0
+                with p.open("rb") as f:
+                    if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                        raise VaultError("file")
+                    start = os.fstat(f.fileno())
+                    if start.st_size > MAX_FILE:
+                        raise VaultError("size")
+                    seq = 0
+                    while data := f.read(CHUNK):
+                        size += len(data)
+                        if size > MAX_FILE:
+                            raise VaultError("size")
+                        self.db.execute("INSERT INTO chunks VALUES (?,?,?)",
+                                        (ident, seq, seal(self.key, data, chunk_aad(self.vid, ident, seq))))
+                        seq += 1
+                    end = os.fstat(f.fileno())
+                    if size != start.st_size or end.st_size != start.st_size or end.st_mtime_ns != start.st_mtime_ns:
+                        raise VaultError("conflict")
+                items[ident] = {"kind": "file", "name": p.name, "folder": list(folder), "size": size}
+                identifiers.append(ident)
+            if identifiers:
+                self._save(items)
+        self.items = items
+        return identifiers
+
+    def import_files(self, paths):
+        return self._import((p, []) for p in paths)
+
+    def import_file(self, path):
+        return self.import_files([path])[0]
+
+    def import_folder(self, root):
+        root = Path(root)
+        if root.is_symlink() or (hasattr(root, "is_junction") and root.is_junction()) or not root.is_dir():
+            raise VaultError("file")
+        def walk():
+            for directory, dirs, files in os.walk(root, followlinks=False, onerror=lambda e: (_ for _ in ()).throw(e)):
+                for name in dirs:
+                    p = Path(directory) / name
+                    if p.is_symlink() or (hasattr(p, "is_junction") and p.is_junction()):
+                        raise VaultError("file")
+                for name in files:
+                    p = Path(directory) / name
+                    yield p, [root.name, *p.relative_to(root).parts[:-1]]
+        return self._import(walk())
+
+    def _chunks(self, ident, entry):
+        n = (entry["size"] + CHUNK - 1) // CHUNK
+        cursor = self.db.execute("SELECT seq,blob FROM chunks WHERE fid=? ORDER BY seq", (ident,))
+        for expected in range(n):
+            row = cursor.fetchone()
+            if not row or row[0] != expected:
+                raise VaultError("authentication")
+            plain = unseal(self.key, row[1], chunk_aad(self.vid, ident, expected))
+            if len(plain) != min(CHUNK, entry["size"] - expected*CHUNK):
+                raise VaultError("authentication")
+            yield expected, plain
+        if cursor.fetchone() is not None:
+            raise VaultError("authentication")
+
+    def verify(self):
+        self._check()
+        total = 0
+        for ident, entry in self.items.items():
+            if entry["kind"] == "file":
+                for _ in self._chunks(ident, entry):
+                    total += 1
+        if total != self.db.execute("SELECT count(*) FROM chunks").fetchone()[0]:
+            raise VaultError("authentication")
+
+    def export_file(self, ident, target):
+        self._check()
+        entry = self.items[ident]
+        if entry["kind"] != "file":
+            raise VaultError("file")
+        target = Path(target)
+        fd, tmp = tempfile.mkstemp(prefix=".paker-export-", dir=target.parent)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                for _, plain in self._chunks(ident, entry):
+                    f.write(plain)
+                f.flush()
+                os.fsync(f.fileno())
+            os.link(tmp, target)
+        finally:
+            os.unlink(tmp)
+
+    def export_tree(self, parent):
+        """Export all file entries into a fresh directory, preserving relative paths."""
+        self._check()
+        files, paths, dirs = [], set(), set()
+        for ident, entry in self.items.items():
+            if entry["kind"] != "file":
+                continue
+            parts = (*entry["folder"], entry["name"])
+            normalized = tuple(x.casefold() for x in parts)
+            ancestors = {normalized[:n] for n in range(1,len(normalized))}
+            if normalized in paths or normalized in dirs or ancestors & paths:
+                raise VaultError("duplicate_path")
+            paths.add(normalized)
+            dirs.update(ancestors)
+            files.append((ident, parts))
+        self.verify()
+        root = Path(tempfile.mkdtemp(prefix="Paker-export-", dir=parent))
+        try:
+            for ident, parts in files:
+                dest = root.joinpath(*parts)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                self.export_file(ident,dest)
+            return root
+        except BaseException:
+            shutil.rmtree(root)
+            raise
+
+    def add_app(self, path):
+        self._check()
+        p = Path(path).resolve(strict=True)
+        if not p.is_file() or p.suffix.lower() != ".exe" or not portable_name(p.stem):
+            raise VaultError("exe")
+        ident = uuid.uuid4().hex
+        items = {**self.items, ident: {"kind":"app", "name":p.stem, "path":str(p)}}
+        with self.db:
+            self._save(items)
+        self.items = items
+        return ident
+
+    def remove(self, ident):
+        self._check()
+        items = dict(self.items)
+        del items[ident]
+        with self.db:
+            self.db.execute("DELETE FROM chunks WHERE fid=?", (ident,))
+            self._save(items)
+        self.items = items
+
+    def change_password(self, old, new):
+        self._check()
+        if not hmac.compare_digest(self.key, derive(old, self.salt)):
+            raise VaultError("authentication")
+        if len(new)<12:
+            raise VaultError("password_length")
+        if old == new:
+            raise VaultError("same_password")
+        self.verify()
+        salt = os.urandom(16)
+        key = derive(new, salt)
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            for ident, entry in self.items.items():
+                if entry["kind"] != "file":
+                    continue
+                for seq in range((entry["size"] + CHUNK - 1)//CHUNK):
+                    aad = chunk_aad(self.vid, ident, seq)
+                    raw = self.db.execute("SELECT blob FROM chunks WHERE fid=? AND seq=?",(ident,seq)).fetchone()[0]
+                    self.db.execute("UPDATE chunks SET blob=? WHERE fid=? AND seq=?",
+                                    (seal(key, unseal(self.key,raw,aad),aad),ident,seq))
+            self.db.execute("UPDATE meta SET salt=?,blob=? WHERE id=1",
+                            (salt,self._encode(self.items,key,salt)))
+        self.salt,self.key = salt,key
+
+    def backup(self, target):
+        self.verify()
+        target = Path(target)
+        fd,tmp = tempfile.mkstemp(prefix=".paker-backup-",dir=target.parent)
+        os.close(fd)
+        try:
+            dest = sqlite3.connect(tmp)
+            try:
+                self.db.backup(dest)
+            finally:
+                dest.close()
+            with open(tmp,"r+b") as f:
+                os.fsync(f.fileno())
+            os.link(tmp,target)
+        finally:
+            os.unlink(tmp)
+
+    @classmethod
+    def restore_backup(cls, source, target, password):
+        v = cls.open(source,password)
+        try:
+            v.backup(target)
+        finally:
+            v.close()
+
+    def close(self):
+        self.items.clear()
+        self.key = self.salt = self.vid = None
+        if self.db is not None:
+            self.db.close()
+            self.db = None
+        self.lock.close()
+
+
+def vault_type(path):
+    regular(Path(path))
+    with open(path, "rb") as f:
+        header = f.read(16)
+    return ChunkVault if header == b"SQLite format 3\0" else Vault

@@ -5,3 +5,9 @@ __pycache__/
 *.pyc
 dist/
 build/
+
+*.psafe2
+*.psafe2.lock
+*.psafe2-journal
+*.psafe2-wal
+*.psafe2-shm

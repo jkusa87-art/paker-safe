@@ -1,6 +1,6 @@
 # Technical roadmap / Specyfikacja
 ## Architecture
-UI (Tkinter for MVP) -> vault service (vault.py) -> cryptography primitives -> local .psafe storage. UI never receives a Google token. Storage/crypto independent of UI. Next versions separate key manager, per-file authenticated chunk storage, encrypted manifest, sync adapter, integration broker and isolation backend.
+UI (Tkinter for MVP) -> legacy vault service (vault.py) or chunk vault (vault2.py) -> cryptography primitives -> local .psafe/.psafe2 storage. UI never receives a Google token. Storage/crypto independent of UI. Next versions add sync adapter, integration broker and isolation backend.
  
 ### 0.1.0-alpha
 Password-gated local document/shortcut workspace. PL/EN. No browser profiles, cloud login, third party IPC, arbitrary app installation or VM. Source release only.
@@ -8,11 +8,14 @@ Password-gated local document/shortcut workspace. PL/EN. No browser profiles, cl
 ### 0.2.0-alpha — completed
 Password rotation with current password and random salt, authenticated restore without overwrite, transactional bulk import and validation. Format v1 unchanged.
 
-### 0.3 — file scale and UX
-Encrypted per-object chunk store with authenticated indices and random data key wrapped by passphrase-derived key; explicit format migration, large files, folders, versioned backup, recovery key, auto-lock on Windows session events. Keep old read-only format support and test migration with copies.
+### 0.3.0-alpha — file scale (implemented)
+Separate authenticated chunk storage, folder import, tree export and integrity checks. Legacy v1 remains readable.
+
+### Next — storage UX
+Explicit v1-to-v2 migration, async operations with cancellation/progress, versioned backup, recovery key and auto-lock on Windows session events. Evaluate wrapped data keys for a future format; current rotation re-encrypts all chunks. Test migration with copies.
  
 ### 0.4 — Google Drive
-OAuth desktop flow with PKCE and system browser, narrow drive.file scope if adequate; tokens held via OS credential manager, never treated as vault encryption key. Upload only encrypted objects and manifest with opaque names; client-side decryption, offline queue, integrity verification, revision conflicts kept as separate copies. No raw live .psafe synchronization; initial manual encrypted snapshot import/export is the only supported workflow. Detect quota exhaustion, token revocation, offline edits, interrupted transfers and device revocation. Cloud provider sees metadata. Obtain required OAuth configuration and Google verification separately.
+OAuth desktop flow with PKCE and system browser, narrow drive.file scope if adequate; tokens held via OS credential manager, never treated as vault encryption key. Upload only encrypted objects and manifest with opaque names; client-side decryption, offline queue, integrity verification, revision conflicts kept as separate copies. No raw live .psafe/.psafe2 synchronization; initial manual encrypted snapshot import/export is the only supported workflow. Detect quota exhaustion, token revocation, offline edits, interrupted transfers and device revocation. Cloud provider sees metadata. Obtain required OAuth configuration and Google verification separately.
  
 ### 0.5 — Portable profiles / browser
 Per-application adapters for encrypted profiles, explicit privacy warnings, cleanup after normal and abnormal exits. No stealth hooks or unsupported promises of isolation. Do not copy browser passwords without user's explicit import; use established browser profile APIs. Stronger isolation needs dedicated Windows account or VM; guest with minimal sharing and disabled host clipboard by default, using supported virtualization APIs. Requires compatible Windows editions and hardware.
