@@ -1,0 +1,248 @@
+"""Paker Safe – experimental desktop application."""
+import os
+from pathlib import Path
+import subprocess
+import time
+import tkinter as tk
+from tkinter import filedialog, messagebox, simpledialog, ttk
+
+from vault import Vault, VaultError
+
+VERSION = "0.1.0-alpha"
+STRINGS = {
+    "title": ("Prywatny pulpit", "Private desktop"),
+    "locked": ("Sejf zablokowany", "Vault locked"),
+    "unlocked": ("Sejf odblokowany", "Vault unlocked"),
+    "intro": ("Twórz lub otwieraj szyfrowane sejfy lokalne.", "Create or open encrypted local vaults."),
+    "notice": ("Wersja eksperymentalna • nie używaj jako jedynej kopii danych", "Experimental version • never use as your only copy"),
+    "new": ("Utwórz sejf", "Create vault"),
+    "open": ("Otwórz sejf", "Open vault"),
+    "lock": ("Zablokuj", "Lock"),
+    "password": ("Hasło sejfu (minimum 12 znaków przy tworzeniu)", "Vault password (at least 12 characters when creating)"),
+    "repeat": ("Powtórz hasło", "Repeat password"),
+    "mismatch": ("Hasła są różne.", "Passwords do not match."),
+    "import": ("Dodaj plik", "Import file"),
+    "export": ("Eksportuj plik", "Export file"),
+    "addapp": ("Dodaj skrót Portable", "Add Portable shortcut"),
+    "launch": ("Uruchom aplikację", "Launch app"),
+    "remove": ("Usuń z sejfu", "Remove from vault"),
+    "backup": ("Zapisz szyfrowaną kopię", "Save encrypted backup"),
+    "name": ("Nazwa", "Name"),
+    "type": ("Rodzaj", "Type"),
+    "file": ("Plik", "File"),
+    "app": ("Skrót zewnętrzny", "External shortcut"),
+    "empty": ("Wybierz pozycję.", "Select an item."),
+    "exportwarn": ("Eksport utworzy niezaszyfrowaną kopię poza sejfem. Kontynuować?", "Export creates a plaintext copy outside the vault. Continue?"),
+    "appwarn": ("Program uruchomi się poza sejfem i nie jest izolowany. Może pozostawić dane w Windows. Uruchamiać jedynie zaufane aplikacje. Kontynuować?", "The program runs outside the vault, without isolation. It can leave traces in Windows. Launch trusted programs only. Continue?"),
+    "removeask": ("Usunąć wybraną pozycję z sejfu? Kopie zewnętrzne pozostaną.", "Remove selected item from vault? External copies remain."),
+    "success": ("Zapisano.", "Saved."),
+    "err": ("Nie wykonano operacji", "Operation failed"),
+    "size": ("Przekroczono limit: plik 16 MiB, kontener 64 MiB lub 1000 pozycji.", "Limit exceeded: 16 MiB/file, 64 MiB/container or 1000 items."),
+    "busy": ("Sejf jest już otwarty albo blokada jest niedostępna.", "Vault is already open or its lock is unavailable."),
+    "password_length": ("Hasło musi mieć co najmniej 12 znaków.", "Password must contain at least 12 characters."),
+    "authentication": ("Niepoprawne hasło lub uszkodzony sejf.", "Wrong password or damaged vault."),
+    "format": ("Nieobsługiwany lub uszkodzony format.", "Unsupported or damaged format."),
+    "exists": ("Plik już istnieje. Wybierz inną nazwę.", "File already exists. Choose another name."),
+    "conflict": ("Sejf zmieniono poza programem. Zablokuj i otwórz ponownie.", "Vault changed externally. Lock and reopen."),
+    "exe": ("Wybierz istniejący plik EXE.", "Select an existing EXE file."),
+    "generic": ("Sprawdź uprawnienia, dostępność pliku i wolne miejsce. Eksport oraz kopia wymagają nowej nazwy i obsługi dowiązań twardych.", "Check permissions, file availability and free space. Export and backup need a new filename and hard-link support."),
+    "windows": ("Uruchamianie EXE możliwe tylko w Windows.", "EXE launch is available only on Windows."),
+    "footer": ("Blokada po 5 min bezczynności w oknie • aplikacje zewnętrzne nie są izolowane", "Locks after 5 min of window inactivity • external apps are not isolated"),
+    "cloud": ("Google Drive: zaplanowane", "Google Drive: planned"),
+}
+IDLE = 300
+
+
+class App:
+    def __init__(self, root):
+        self.root, self.lang, self.vault = root, 0, None
+        self.last = time.monotonic()
+        root.title("Paker Safe – " + VERSION)
+        root.geometry("1000x660")
+        root.minsize(800, 560)
+        root.configure(bg="#101c2a")
+        style = ttk.Style(root)
+        style.theme_use("clam")
+        style.configure("Treeview", background="#152537", foreground="#e9f1fb",
+                        fieldbackground="#152537", rowheight=36, borderwidth=0)
+        style.configure("Treeview.Heading", background="#243b50", foreground="#dce8f8")
+        style.map("Treeview", background=[("selected", "#246c9b")])
+        root.bind_all("<KeyPress>", self.activity)
+        root.bind_all("<ButtonPress>", self.activity)
+        root.protocol("WM_DELETE_WINDOW", self.exit)
+        self.render()
+        root.after(1000, self.tick)
+
+    def t(self, key):
+        return STRINGS[key][self.lang]
+
+    def activity(self, _event=None):
+        self.last = time.monotonic()
+
+    def tick(self):
+        if self.vault and time.monotonic() - self.last >= IDLE:
+            self.lock()
+        self.root.after(1000, self.tick)
+
+    def label(self, parent, text, size=11, color="#a9c2d7"):
+        return tk.Label(parent, text=text, font=("Segoe UI", size), fg=color, bg=parent["bg"], anchor="w")
+
+    def button(self, parent, text, action, primary=False):
+        return tk.Button(parent, text=text, command=lambda: self.safe(action),
+                         fg="white", bg="#1979a8" if primary else "#263f54",
+                         activebackground="#388db7", activeforeground="white",
+                         relief="flat", padx=12, pady=9, font=("Segoe UI", 10), cursor="hand2")
+
+    def safe(self, action):
+        try:
+            action()
+        except VaultError as e:
+            self.error(str(e) if str(e) in STRINGS else "generic")
+        except (OSError, ValueError, KeyError):
+            self.error("generic")
+
+    def error(self, key):
+        messagebox.showerror(self.t("err"), self.t(key), parent=self.root)
+
+    def render(self):
+        if hasattr(self, "panel"):
+            self.panel.destroy()
+        self.panel = tk.Frame(self.root, bg="#101c2a")
+        self.panel.pack(fill="both", expand=True)
+        head = tk.Frame(self.panel, bg="#101c2a")
+        head.pack(fill="x", padx=28, pady=(22, 8))
+        self.label(head, "PAKER SAFE", 23, "#ffffff").pack(side="left")
+        self.button(head, "EN" if self.lang == 0 else "PL", self.toggle).pack(side="right")
+        self.label(self.panel, self.t("title"), 16, "#ffffff").pack(anchor="w", padx=28)
+        self.label(self.panel, self.t("notice"), 10, "#e6b96b").pack(anchor="w", padx=28, pady=(5, 15))
+        bar = tk.Frame(self.panel, bg="#172a3d")
+        bar.pack(fill="x", padx=28, pady=4)
+        self.label(bar, "●  " + self.t("unlocked" if self.vault else "locked"), 12,
+                   "#71e5ae" if self.vault else "#e6b96b").pack(side="left", padx=12, pady=12)
+        if self.vault:
+            self.button(bar, self.t("lock"), self.lock).pack(side="right", padx=8)
+        else:
+            body = tk.Frame(self.panel, bg="#172a3d")
+            body.pack(fill="both", expand=True, padx=28, pady=12)
+            self.label(body, self.t("intro"), 15, "#ffffff").pack(pady=(70, 24), padx=15)
+            self.button(body, self.t("new"), lambda: self.open_vault(True), True).pack(pady=5)
+            self.button(body, self.t("open"), lambda: self.open_vault(False)).pack(pady=5)
+            self.label(body, self.t("cloud")).pack(pady=25)
+            return
+        body = tk.Frame(self.panel, bg="#101c2a")
+        body.pack(fill="both", expand=True, padx=28, pady=12)
+        sidebar = tk.Frame(body, bg="#172a3d")
+        sidebar.pack(side="left", fill="y", padx=(0, 12))
+        for key, action in [("import", self.import_file), ("export", self.export_file),
+                            ("addapp", self.add_app), ("launch", self.launch),
+                            ("remove", self.remove), ("backup", self.backup)]:
+            self.button(sidebar, self.t(key), action, key == "import").pack(fill="x", padx=9, pady=5)
+        self.label(sidebar, self.t("cloud"), 10).pack(padx=10, pady=18)
+        self.tree = ttk.Treeview(body, columns=("name", "kind"), show="headings", selectmode="browse")
+        self.tree.heading("name", text=self.t("name"))
+        self.tree.heading("kind", text=self.t("type"))
+        self.tree.column("name", width=300)
+        self.tree.column("kind", width=155)
+        scroll = ttk.Scrollbar(body, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.tree.pack(side="left", fill="both", expand=True)
+        for ident, entry in sorted(self.vault.items.items(), key=lambda x: x[1]["name"].casefold()):
+            self.tree.insert("", "end", iid=ident, values=(entry["name"], self.t(entry["kind"])))
+        self.label(self.panel, self.t("footer"), 10).pack(anchor="w", padx=28, pady=(0, 14))
+
+    def toggle(self):
+        self.lang = 1 - self.lang
+        self.render()
+
+    def open_vault(self, create):
+        choose = filedialog.asksaveasfilename if create else filedialog.askopenfilename
+        path = choose(parent=self.root, defaultextension=".psafe", filetypes=[("Paker Safe", "*.psafe")])
+        if not path:
+            return
+        pwd = simpledialog.askstring("Paker Safe", self.t("password"), show="*", parent=self.root)
+        if pwd is None:
+            return
+        if create:
+            confirm = simpledialog.askstring("Paker Safe", self.t("repeat"), show="*", parent=self.root)
+            if confirm is None:
+                return
+            if pwd != confirm:
+                self.error("mismatch")
+                return
+        self.vault = (Vault.create if create else Vault.open)(path, pwd)
+        self.activity()
+        self.render()
+
+    def lock(self):
+        if self.vault:
+            self.vault.close()
+            self.vault = None
+        self.render()
+
+    def import_file(self):
+        v = self.vault
+        p = filedialog.askopenfilename(parent=self.root)
+        if p and self.vault is v:
+            v.import_file(p)
+            self.render()
+
+    def add_app(self):
+        v = self.vault
+        p = filedialog.askopenfilename(parent=self.root, filetypes=[("EXE", "*.exe")])
+        if p and self.vault is v:
+            v.add_app(p)
+            self.render()
+
+    def selected(self):
+        s = self.tree.selection()
+        if not s:
+            raise VaultError("empty")
+        return s[0]
+
+    def export_file(self):
+        v, ident = self.vault, self.selected()
+        if v.items[ident]["kind"] != "file":
+            raise VaultError("file")
+        if not messagebox.askyesno("Paker Safe", self.t("exportwarn"), parent=self.root) or self.vault is not v:
+            return
+        p = filedialog.asksaveasfilename(parent=self.root, initialfile=v.items[ident]["name"])
+        if p and self.vault is v:
+            v.export_file(ident, p)
+            messagebox.showinfo("Paker Safe", self.t("success"), parent=self.root)
+
+    def launch(self):
+        v, ident = self.vault, self.selected()
+        entry = v.items[ident]
+        if entry["kind"] != "app":
+            raise VaultError("exe")
+        if os.name != "nt":
+            raise VaultError("windows")
+        if not messagebox.askyesno("Paker Safe", self.t("appwarn"), parent=self.root) or self.vault is not v:
+            return
+        p = Path(entry["path"])
+        if not p.is_absolute() or p.suffix.lower() != ".exe" or not p.is_file():
+            raise VaultError("exe")
+        subprocess.Popen([str(p)], cwd=str(p.parent), shell=False)
+
+    def remove(self):
+        v, ident = self.vault, self.selected()
+        if messagebox.askyesno("Paker Safe", self.t("removeask"), parent=self.root) and self.vault is v:
+            v.remove(ident)
+            self.render()
+
+    def backup(self):
+        v = self.vault
+        p = filedialog.asksaveasfilename(parent=self.root, defaultextension=".psafe", filetypes=[("Paker Safe", "*.psafe")])
+        if p and self.vault is v:
+            v.backup(p)
+            messagebox.showinfo("Paker Safe", self.t("success"), parent=self.root)
+
+    def exit(self):
+        if self.vault:
+            self.vault.close()
+        self.root.destroy()
+
+
+if __name__ == "__main__":
+    App(tk.Tk()).root.mainloop()

@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.psafe
+*.psafe.lock
+*.pyc
+dist/
+build/

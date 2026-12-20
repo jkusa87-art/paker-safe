@@ -1,0 +1,21 @@
+# Technical roadmap / Specyfikacja
+## Architecture
+UI (Tkinter for MVP) -> vault service (vault.py) -> cryptography primitives -> local .psafe storage. UI never receives a Google token. Storage/crypto independent of UI. Next versions separate key manager, per-file authenticated chunk storage, encrypted manifest, sync adapter, integration broker and isolation backend.
+ 
+### 0.1.0-alpha
+Password-gated local document/shortcut workspace. PL/EN. No browser profiles, cloud login, third party IPC, arbitrary app installation or VM. Source release only.
+ 
+### 0.2 — file scale and UX
+Encrypted per-object chunk store with authenticated indices and random data key wrapped by passphrase-derived key; explicit format migration, large files, folders, versioned backup, password change, recovery key, auto-lock on Windows session events. Keep old read-only format support and test migration with copies.
+ 
+### 0.3 — Google Drive
+OAuth desktop flow with PKCE and system browser, narrow drive.file scope if adequate; tokens held via OS credential manager, never treated as vault encryption key. Upload only encrypted objects and manifest with opaque names; client-side decryption, offline queue, integrity verification, revision conflicts kept as separate copies. No raw live .psafe synchronization; initial manual encrypted snapshot import/export is the only supported workflow. Detect quota exhaustion, token revocation, offline edits, interrupted transfers and device revocation. Cloud provider sees metadata. Obtain required OAuth configuration and Google verification separately.
+ 
+### 0.4 — Portable profiles / browser
+Per-application adapters for encrypted profiles, explicit privacy warnings, cleanup after normal and abnormal exits. No stealth hooks or unsupported promises of isolation. Do not copy browser passwords without user's explicit import; use established browser profile APIs. Stronger isolation needs dedicated Windows account or VM; guest with minimal sharing and disabled host clipboard by default, using supported virtualization APIs. Requires compatible Windows editions and hardware.
+ 
+### 0.5 — Paker ecosystem
+Menedżer Paker: signed update metadata and packages, verified hashes, explicit updates. File Manager / PDF / Office: user-selected file exchange through scoped broker, no unrestricted vault path. Cleaner: no deletion of vault or backups. Security: opt-in, local scanning of selected decrypted content, no upload without consent. AI: disabled by default; opt-in to a specific document, show destination and data scope, no stored master credentials. Each integration needs a threat review, authentication, permissions and compatibility tests. No integrations implemented in alpha.
+ 
+### Release
+Windows CI tests and desktop smoke test prior to binary packaging; code signing, SBOM, dependency review, migration test, restore test and external security audit before production use. English and Polish documentation maintained in parallel.
