@@ -1,0 +1,56 @@
+name: Publish verified 0.7.1-alpha preview
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publish-preview-071.yml'
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: publish-paker-safe-071-preview
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'jkusa87-art/paker-safe' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE_SHA: c8bafc94a18e8656aa5a532e4b62bfe42f998f3d
+      SOURCE_RUN: '50612870070'
+      ZIP_SHA: 01418290ecb1fe5ddb91186878241258fa73206fd3316c6e4b237cdea28a69a7
+      TAG: v0.7.1-alpha
+    steps:
+      - name: Confirm exact successful build and verify payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run view "$SOURCE_RUN" --json conclusion,headSha |
+            jq -e --arg sha "$SOURCE_SHA" '.conclusion == "success" and .headSha == $sha'
+          gh run download "$SOURCE_RUN" -n PakerSafe-Windows-x64-unsigned-candidate -D candidate
+          cd candidate
+          printf '%s  %s\n' "$ZIP_SHA" PakerSafe-Windows-x64-candidate.zip | sha256sum --check --strict
+          test "$(awk '{print $1}' PakerSafe-Windows-x64-candidate.sha256)" = "$ZIP_SHA"
+          unzip -tq PakerSafe-Windows-x64-candidate.zip
+      - name: Publish only this unsigned preview (never latest)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to replace assets"
+            exit 1
+          fi
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "Tag already exists; refusing to reuse or move it"
+            exit 1
+          fi
+          gh release create "$TAG" \
+            candidate/PakerSafe-Windows-x64-candidate.zip \
+            candidate/PakerSafe-Windows-x64-candidate.sha256 \
+            --target "$SOURCE_SHA" --prerelease --latest=false \
+            --title "Paker Safe 0.7.1-alpha – Windows x64 preview" \
+            --notes "PL: Niepodpisany pakiet testowy Windows x64. Rozpakuj cały folder; nie używaj jako jedynej kopii danych. Testy CI Windows i Ubuntu oraz test uruchomienia EXE zaliczone. Brak niezależnego audytu, ręcznych testów Windows i integracji produkcyjnej z Menedżerem Paker. EN: Unsigned experimental preview. Extract the entire folder; never use as the only copy of important data. Windows and Ubuntu CI and packaged smoke test passed; no independent audit or interactive Windows acceptance test. Not a stable catalog update. Source run: $SOURCE_RUN."
+          gh release view "$TAG" --json isPrerelease,isDraft,tagName,assets,url |
+            jq -e '.isPrerelease and (.isDraft | not) and (.assets | length == 2)'
