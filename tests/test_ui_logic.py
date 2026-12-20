@@ -34,5 +34,16 @@ class UILogicTests(unittest.TestCase):
                 self.assertEqual(len(pair),2)
                 self.assertTrue(all(isinstance(x,str) and x.strip() for x in pair))
 
+    def test_idle_disconnect_even_when_vault_locked(self):
+        app=App.__new__(App)
+        app.vault=None
+        app.drive=Mock()
+        app.last=-1000
+        app.lock=Mock()
+        app.root=Mock()
+        app.tick()
+        app.lock.assert_called_once()
+        app.root.after.assert_called_once()
+
 if __name__ == "__main__":
     unittest.main()

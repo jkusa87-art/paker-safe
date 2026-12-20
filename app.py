@@ -1,6 +1,8 @@
 """Paker Safe – experimental desktop application."""
 import os
 import sqlite3
+import queue
+import threading
 from pathlib import Path
 import subprocess
 import time
@@ -10,8 +12,9 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from vault import Vault, VaultError, safe_name
 from vault2 import ChunkVault, vault_type
 from transfers import migrate_legacy, create_snapshot
+from drive import DriveError, authorize
 
-VERSION = "0.4.0-alpha"
+VERSION = "0.5.0-alpha"
 STRINGS = {
     "title": ("Prywatny pulpit", "Private desktop"),
     "locked": ("Sejf zablokowany", "Vault locked"),
@@ -37,6 +40,24 @@ STRINGS = {
     "snapshot_notice": ("Zapiszesz nową zaszyfrowaną kopię w wybranym folderze. Jeżeli folder synchronizuje chmura, jej klient może przesłać kopię. Paker Safe nie łączy się z chmurą ani nie potwierdza przesłania. Kontynuować?", "A new encrypted snapshot will be written in the chosen folder. If it is synced, the cloud client may upload it. Paker Safe does not connect to the cloud or confirm transfer. Continue?"),
     "snapshot_done": ("Zaszyfrowana kopia sprawdzona i zapisana lokalnie.", "Encrypted snapshot verified and saved locally."),
     "search": ("Szukaj w sejfie", "Search vault"),
+    "connect_drive": ("Połącz Dysk Google", "Connect Google Drive"),
+    "disconnect_drive": ("Rozłącz Dysk Google", "Disconnect Google Drive"),
+    "drive_upload": ("Wyślij kopię na Dysk Google", "Upload snapshot to Google Drive"),
+    "drive_restore": ("Przywróć z Dysku Google", "Restore from Google Drive"),
+    "drive_connecting": ("Zaloguj się w przeglądarce (do 3 minut)", "Sign in using your browser (up to 3 minutes)"),
+    "drive_config": ("Wybierz prawidłowy plik OAuth klienta aplikacji komputerowej.", "Select a valid desktop OAuth client configuration file."),
+    "drive_consent": ("Wybierz plik konfiguracji klienta OAuth typu Desktop app. Otworzy się przeglądarka Google; program poprosi tylko o zakres drive.file. Hasło sejfu nie jest przekazywane do Google. Kontynuować?", "Select your desktop-app OAuth client configuration. Google will open in your browser and request only drive.file access. Your vault password is never sent. Continue?"),
+    "drive_auth": ("Logowanie nieudane, wygasłe lub brak uprawnień. Połącz ponownie.", "Authorization failed, expired or insufficient permission. Reconnect."),
+    "drive_failed": ("Transfer niepotwierdzony. Sprawdź konto, połączenie i ewentualną częściową kopię. Nie ponawiamy automatycznie.", "Transfer not confirmed. Check account, connection and possible partial copy. No automatic retry."),
+    "drive_endpoint": ("Odrzucono nieoczekiwany adres transferu.", "Unexpected transfer endpoint rejected."),
+    "drive_integrity": ("Nie potwierdzono integralności transferu.", "Transfer integrity could not be confirmed."),
+    "drive_not_snapshot": ("Plik nie jest rozpoznaną kopią Paker Safe.", "File is not a recognized Paker Safe snapshot."),
+    "drive_upload_confirm": ("Wysłać nową zaszyfrowaną kopię na połączone konto Google? Google zobaczy wielkość i datę kopii. Operacja może potrwać.", "Upload a new encrypted snapshot to the connected Google account? Google sees the size and date. This may take time."),
+    "drive_uploaded": ("Google potwierdził rozmiar i sumę kontrolną kopii.", "Google confirmed snapshot size and checksum."),
+    "drive_empty": ("Brak rozpoznanych kopii Paker Safe.", "No recognized Paker Safe snapshots."),
+    "drive_pick": ("Wybierz kopię", "Select snapshot"),
+    "drive_connected": ("Połączono bieżącą sesję Google", "Google session connected"),
+
 
     "restored": ("Kopia sprawdzona i odtworzona pod nową nazwą.", "Backup authenticated and restored under a new filename."),
     "invalid_name": ("Nieobsługiwana nazwa pliku.", "Unsupported filename."),
@@ -72,7 +93,7 @@ STRINGS = {
     "generic": ("Sprawdź uprawnienia, dostępność pliku i wolne miejsce. Eksport oraz kopia wymagają nowej nazwy i obsługi dowiązań twardych.", "Check permissions, file availability and free space. Export and backup need a new filename and hard-link support."),
     "windows": ("Uruchamianie EXE możliwe tylko w Windows.", "EXE launch is available only on Windows."),
     "footer": ("Blokada po 5 min bezczynności w oknie • aplikacje zewnętrzne nie są izolowane", "Locks after 5 min of window inactivity • external apps are not isolated"),
-    "cloud": ("Chmura: kopie do folderu lokalnego", "Cloud: local folder snapshots"),
+    "cloud": ("Kopie lokalne i Dysk Google", "Local snapshots and Google Drive"),
 }
 IDLE = 300
 
@@ -81,6 +102,9 @@ class App:
     def __init__(self, root):
         self.root, self.lang, self.vault = root, 0, None
         self.last = time.monotonic()
+        self.drive = None
+        self.drive_pending = False
+        self.drive_generation = 0
         root.title("Paker Safe – " + VERSION)
         root.geometry("1050x780")
         root.minsize(840, 720)
@@ -105,7 +129,7 @@ class App:
         self.last = time.monotonic()
 
     def tick(self):
-        if self.vault and time.monotonic() - self.last >= IDLE:
+        if (self.vault or self.drive) and time.monotonic() - self.last >= IDLE:
             self.lock()
         self.root.after(1000, self.tick)
 
@@ -121,7 +145,7 @@ class App:
     def safe(self, action):
         try:
             action()
-        except VaultError as e:
+        except (VaultError, DriveError) as e:
             self.error(str(e) if str(e) in STRINGS else "generic")
         except (OSError, ValueError, KeyError, sqlite3.Error):
             self.error("generic")
@@ -152,7 +176,18 @@ class App:
         if self.vault:
             self.button(bar, self.t("lock"), self.lock).pack(side="right", padx=8)
             self.button(bar, self.t("snapshot"), self.snapshot).pack(side="right", padx=8)
+        cloudbar=tk.Frame(self.panel,bg="#172a3d")
+        cloudbar.pack(fill="x",padx=28,pady=4)
+        if self.drive_pending:
+            self.label(cloudbar,self.t("drive_connecting")).pack(side="left",padx=8,pady=8)
+        elif self.drive:
+            self.button(cloudbar,self.t("disconnect_drive"),self.disconnect_drive).pack(side="right",padx=8)
+            action=self.upload_drive if self.vault else self.restore_drive
+            key="drive_upload" if self.vault else "drive_restore"
+            self.button(cloudbar,self.t(key),action).pack(side="left",padx=8,pady=4)
         else:
+            self.button(cloudbar,self.t("connect_drive"),self.connect_drive).pack(side="left",padx=8,pady=4)
+        if not self.vault:
             body = tk.Frame(self.panel, bg="#172a3d")
             body.pack(fill="both", expand=True, padx=28, pady=12)
             self.label(body, self.t("intro"), 15, "#ffffff").pack(pady=(70, 24), padx=15)
@@ -234,10 +269,109 @@ class App:
         self.render()
 
     def lock(self):
+        self.drive_generation+=1
+        if self.drive:
+            self.drive.close()
+            self.drive=None
         if self.vault:
             self.vault.close()
             self.vault = None
         self.render()
+
+    def connect_drive(self):
+        if self.drive_pending or self.drive:
+            return
+        if not messagebox.askyesno("Paker Safe",self.t("drive_consent"),parent=self.root):
+            return
+        config=filedialog.askopenfilename(parent=self.root,filetypes=[("OAuth JSON","*.json")])
+        if not config:
+            return
+        self.drive_pending=True
+        generation=self.drive_generation
+        results=queue.Queue()
+        def worker():
+            try:
+                results.put((authorize(config),None))
+            except DriveError as e:
+                results.put((None,str(e)))
+            except Exception:
+                results.put((None,"drive_auth"))
+        threading.Thread(target=worker,daemon=True).start()
+        self.render()
+        def check():
+            try:
+                client,err=results.get_nowait()
+            except queue.Empty:
+                self.root.after(200,check)
+                return
+            self.drive_pending=False
+            if generation!=self.drive_generation:
+                if client:
+                    client.close()
+                self.render()
+                return
+            self.drive=client
+            self.activity()
+            self.render()
+            if err:
+                self.error(err if err in STRINGS else "drive_auth")
+            else:
+                messagebox.showinfo("Paker Safe",self.t("drive_connected"),parent=self.root)
+        self.root.after(200,check)
+
+    def disconnect_drive(self):
+        self.drive_generation+=1
+        if self.drive:
+            self.drive.close()
+            self.drive=None
+        self.render()
+
+    def upload_drive(self):
+        v,client=self.vault,self.drive
+        if not messagebox.askyesno("Paker Safe",self.t("drive_upload_confirm"),parent=self.root):
+            return
+        if self.vault is not v or self.drive is not client:
+            return
+        pwd=simpledialog.askstring("Paker Safe",self.t("current_password"),show="*",parent=self.root)
+        if pwd is None or self.vault is not v or self.drive is not client:
+            return
+        meta=client.upload_vault(v,pwd)
+        messagebox.showinfo("Paker Safe",self.t("drive_uploaded")+"\n"+meta["name"],parent=self.root)
+
+    def restore_drive(self):
+        client=self.drive
+        items=client.list_snapshots()
+        if not items:
+            self.error("drive_empty")
+            return
+        # A modal list chooses an existing, app-marked snapshot; no raw paths from cloud.
+        selected=[]
+        window=tk.Toplevel(self.root)
+        window.title(self.t("drive_pick"))
+        window.transient(self.root)
+        window.geometry("760x400")
+        listing=tk.Listbox(window,selectmode="browse")
+        listing.pack(fill="both",expand=True,padx=12,pady=12)
+        for record in items:
+            listing.insert("end",record["name"])
+        def choose():
+            if listing.curselection():
+                selected.append(items[listing.curselection()[0]])
+                window.destroy()
+        tk.Button(window,text=self.t("drive_pick"),command=choose).pack(pady=8)
+        window.grab_set()
+        self.root.wait_window(window)
+        if not selected or self.drive is not client:
+            return
+        record=selected[0]
+        ext=".psafe2" if record["name"].endswith(".psafe2") else ".psafe"
+        pwd=simpledialog.askstring("Paker Safe",self.t("password"),show="*",parent=self.root)
+        if pwd is None or self.drive is not client:
+            return
+        target=filedialog.asksaveasfilename(parent=self.root,defaultextension=ext,filetypes=[("Paker Safe","*"+ext)])
+        if target and self.drive is client:
+            client.restore_snapshot(record["id"],target,pwd)
+            messagebox.showinfo("Paker Safe",self.t("restored"),parent=self.root)
 
     def migrate(self):
         source = filedialog.askopenfilename(parent=self.root, filetypes=[("Paker Safe 1", "*.psafe")])
@@ -387,6 +521,8 @@ class App:
             messagebox.showinfo("Paker Safe", self.t("success"), parent=self.root)
 
     def exit(self):
+        if self.drive:
+            self.drive.close()
         if self.vault:
             self.vault.close()
         self.root.destroy()

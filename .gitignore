@@ -11,3 +11,8 @@ build/
 *.psafe2-journal
 *.psafe2-wal
 *.psafe2-shm
+
+# Local OAuth credentials (never commit)
+client_secret*.json
+oauth-client*.json
+token*.json

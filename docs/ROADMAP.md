@@ -17,8 +17,11 @@ Verified v1-to-v2 migration, timestamped snapshots to a user-selected mirror fol
 ### Next — storage UX
 Async operations with cancellation/progress, recovery key and auto-lock on Windows session events. Evaluate wrapped data keys for a future format; current rotation re-encrypts all chunks.
  
-### 0.5 — Google Drive
-OAuth desktop flow with PKCE and system browser, narrow drive.file scope if adequate; tokens held via OS credential manager, never treated as vault encryption key. Upload only encrypted objects and manifest with opaque names; client-side decryption, offline queue, integrity verification, revision conflicts kept as separate copies. No raw live .psafe/.psafe2 synchronization; initial manual encrypted snapshot import/export is the only supported workflow. Detect quota exhaustion, token revocation, offline edits, interrupted transfers and device revocation. Cloud provider sees metadata. Obtain required OAuth configuration and Google verification separately.
+### 0.5.0-alpha — Google Drive adapter (implemented; simulated testing only)
+Desktop OAuth PKCE and drive.file upload/list/restore, encrypted snapshot only. Requires configured Google project/client and live acceptance test.
+
+### Next — cloud reliability
+Optional OS-secured token persistence only after explicit user opt-in; offline queue, resumable-session recovery, cancellation/progress, revision conflicts kept as separate copies. No raw live .psafe/.psafe2 synchronization; initial manual encrypted snapshot import/export is the only supported workflow. Detect quota exhaustion, token revocation, offline edits, interrupted transfers and device revocation. Cloud provider sees metadata. Obtain required OAuth configuration and Google verification separately.
  
 ### 0.6 — Portable profiles / browser
 Per-application adapters for encrypted profiles, explicit privacy warnings, cleanup after normal and abnormal exits. No stealth hooks or unsupported promises of isolation. Do not copy browser passwords without user's explicit import; use established browser profile APIs. Stronger isolation needs dedicated Windows account or VM; guest with minimal sharing and disabled host clipboard by default, using supported virtualization APIs. Requires compatible Windows editions and hardware.
