@@ -6,6 +6,8 @@ import threading
 from pathlib import Path
 import subprocess
 import time
+import sys
+import tempfile
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
@@ -16,7 +18,7 @@ from drive import DriveError, authorize
 from operations import Task
 from recovery import create_kit, recover_copy
 
-VERSION = "0.7.0-alpha"
+VERSION = "0.7.1-alpha"
 STRINGS = {
     "title": ("Prywatny pulpit", "Private desktop"),
     "make_recovery": ("Klucz awaryjny", "Recovery kit"),
@@ -387,7 +389,8 @@ class App:
 
     def lock(self):
         if getattr(self,"recovery_dialog",None):
-            self.recovery_dialog.destroy()
+            if self.recovery_dialog.winfo_exists():
+                self.recovery_dialog.destroy()
             self.recovery_dialog=None
         if self.job:
             if not self.lock_after_job:
@@ -706,5 +709,46 @@ class App:
         self.root.destroy()
 
 
+def smoke_test():
+    """Exercise bundled Tk and crypto with synthetic data; no real user files."""
+    root = tk.Tk()
+    app = None
+    try:
+        app = App(root)
+        root.update()
+        app.toggle()
+        root.update()
+        with tempfile.TemporaryDirectory(prefix="paker-smoke-") as tmp:
+            directory = Path(tmp)
+            password = "synthetic smoke test passphrase"
+            source = directory / "demo.txt"
+            source.write_bytes(b"synthetic data")
+            vault_path = directory / "demo.psafe2"
+            app.vault = ChunkVault.create(vault_path, password)
+            try:
+                ident = app.vault.import_file(source)
+                app.render()
+                root.update()
+                app.vault.verify()
+                app.vault.export_file(ident, directory / "out.txt")
+                if (directory / "out.txt").read_bytes() != b"synthetic data":
+                    raise RuntimeError("smoke roundtrip")
+            finally:
+                app.lock()
+            check = ChunkVault.open(vault_path, password)
+            try:
+                check.verify()
+            finally:
+                check.close()
+            root.update()
+    finally:
+        if app and app.vault:
+            app.vault.close()
+        root.destroy()
+
+
 if __name__ == "__main__":
-    App(tk.Tk()).root.mainloop()
+    if sys.argv[1:] == ["--smoke-test"]:
+        smoke_test()
+    else:
+        App(tk.Tk()).root.mainloop()

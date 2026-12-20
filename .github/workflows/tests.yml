@@ -16,3 +16,37 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m compileall -q .
       - run: python -m unittest discover -s tests -v
+  windows-candidate:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - run: python -m pip install -r requirements-build.txt
+      - run: python -m pip check
+      - run: python -m PyInstaller --clean --noconfirm --onedir --windowed --name PakerSafe app.py
+      - name: Smoke test packaged executable
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath (Resolve-Path "dist/PakerSafe/PakerSafe.exe") -ArgumentList "--smoke-test" -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "Smoke test timed out" }
+          if ($p.ExitCode -ne 0) { throw "Smoke test failed ($($p.ExitCode))" }
+      - name: Create unsigned candidate and checksum
+        shell: pwsh
+        run: |
+          Copy-Item README.md dist/PakerSafe/README.md
+          Copy-Item docs/SECURITY.md dist/PakerSafe/SECURITY.md
+          python -m pip freeze | Out-File -Encoding utf8 dist/PakerSafe/BUILD-DEPENDENCIES.txt
+          Compress-Archive -Path dist/PakerSafe -DestinationPath PakerSafe-Windows-x64-candidate.zip
+          $hash = (Get-FileHash PakerSafe-Windows-x64-candidate.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  PakerSafe-Windows-x64-candidate.zip" | Out-File -Encoding ascii PakerSafe-Windows-x64-candidate.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PakerSafe-Windows-x64-unsigned-candidate
+          path: |
+            PakerSafe-Windows-x64-candidate.zip
+            PakerSafe-Windows-x64-candidate.sha256
+          if-no-files-found: error

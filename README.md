@@ -1,5 +1,5 @@
 # Paker Safe – Private Desktop
-**0.7.0-alpha – experimental source preview / eksperymentalna wersja źródłowa.**
+**0.7.1-alpha – experimental source preview / eksperymentalna wersja źródłowa.**
 
 PL | Prywatny pulpit z lokalnym szyfrowanym sejfem. Nie jest piaskownicą ani maszyną wirtualną. Nie przechowuj jedynej kopii ważnych plików. Brak audytu zewnętrznego i interaktywnych testów Windows.
 
@@ -64,3 +64,9 @@ Google documentation: https://developers.google.com/identity/protocols/oauth2/na
 4. Po zmianie hasła lub odzyskaniu utwórz nowy zestaw. Stary zestaw nadal może odszyfrować pasujące wcześniejsze kopie. Można utworzyć kilka zestawów dla tej samej wersji hasła; wszystkie są wtedy ważne. Nie publikuj kodu/PSafeK w GitHub, e-mailu ani komunikatorze.
 
 English: open an unlocked PSafe2, reauthenticate, save a new PSafeK and securely record the displayed code separately. To recover, select a matching original/backup, kit, code, new password and a new destination. Original unchanged; new output verified. Both pieces together grant full decryption access to matching snapshots. A password change invalidates kits for the current generation, not older snapshots. No external service or master backdoor. If the code dialog is closed or cancelled before recording, create a new kit. Test recovery using a disposable vault before relying on it.
+
+## Windows build candidate / Pakiet testowy Windows
+
+CI builds a Windows x64 standalone folder using PyInstaller only after both OS test jobs pass, then runs the bundled GUI/crypto smoke test and uploads an unsigned ZIP and SHA-256 as a workflow artifact. Extract the entire folder before launching PakerSafe.exe. Not a signed installer or a stable update; do not add it to the production Paker catalog. A manually verified signed installer and external security review remain release gates.
+
+CI tworzy samodzielny folder Windows x64 po zaliczeniu obu zestawów testów, uruchamia test startowy aplikacji i szyfrowania, a następnie zapisuje niepodpisany ZIP i SHA-256 jako artefakt workflow. Rozpakuj cały folder przed uruchomieniem PakerSafe.exe. To nie jest podpisany instalator ani stabilna aktualizacja; nie dodawać do produkcyjnego katalogu Paker. Wymagane są nadal testy ręczne, podpisanie instalatora i niezależny audyt bezpieczeństwa.

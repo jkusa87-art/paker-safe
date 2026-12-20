@@ -226,21 +226,25 @@ class ChunkVault:
     def _chunks(self, ident, entry):
         n = (entry["size"] + CHUNK - 1) // CHUNK
         cursor = self.db.execute("SELECT seq,blob FROM chunks WHERE fid=? ORDER BY seq", (ident,))
-        for expected in range(n):
-            row = cursor.fetchone()
-            checkpoint("verifying")
-            if not row or row[0] != expected:
+        try:
+            for expected in range(n):
+                row = cursor.fetchone()
+                checkpoint("verifying")
+                if not row or row[0] != expected:
+                    raise VaultError("authentication")
+                plain = unseal(self.key, row[1], chunk_aad(self.vid, ident, expected))
+                if len(plain) != min(CHUNK, entry["size"] - expected*CHUNK):
+                    raise VaultError("authentication")
+                checkpoint("verifying", len(plain))
+                yield expected, plain
+            if cursor.fetchone() is not None:
                 raise VaultError("authentication")
-            plain = unseal(self.key, row[1], chunk_aad(self.vid, ident, expected))
-            if len(plain) != min(CHUNK, entry["size"] - expected*CHUNK):
-                raise VaultError("authentication")
-            checkpoint("verifying", len(plain))
-            yield expected, plain
-        if cursor.fetchone() is not None:
-            raise VaultError("authentication")
+        finally:
+            cursor.close()
 
     def verify(self):
         self._check()
+        checkpoint("verifying")
         total = 0
         for ident, entry in self.items.items():
             if entry["kind"] == "file":

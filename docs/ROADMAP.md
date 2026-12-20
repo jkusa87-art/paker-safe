@@ -37,3 +37,6 @@ Menedżer Paker: signed update metadata and packages, verified hashes, explicit 
  
 ### Release
 Windows CI tests and desktop smoke test prior to binary packaging; code signing, SBOM, dependency review, migration test, restore test and external security audit before production use. English and Polish documentation maintained in parallel.
+
+### 0.7.1-alpha — Windows candidate
+Explicit read-cursor closure during cancellation, early cancellation checkpoint and automated Windows x64 standalone packaging gated on both test jobs and a bundled Tk/crypto smoke test. Candidate artifact only; no stable catalog entry.

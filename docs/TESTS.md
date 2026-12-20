@@ -341,3 +341,7 @@ OK
 - Local regression: `python -m unittest discover -s tests -v` — 77 tests passed (83.254 s).
 - New recovery tests: canonical code, wrong password/code, mutated kit, mismatched vault/generation, corrupted vault, preservation of original, no overwrite, cancellation and recovery of a matching older snapshot.
 - Interactive Windows UI, live Google Drive and independent security audit remain unverified. These results do not establish protection against a compromised host.
+
+## 0.7.1-alpha – Windows cancellation regression
+0.7.0-alpha workflow 50612026077: Ubuntu passed, Windows failed one recovery cancellation test (error/generic instead of cancelled). Explicit cursor closure and pre-read cancellation checkpoint address the suspected SQLite handle lifetime during Windows temporary-directory cleanup; root cause remains to be confirmed on Windows CI. Candidate packaging and bundled smoke testing are CI-only; not a production release.
+Local results: 77 existing regression tests passed (65.671 s) and two new cursor lifetime tests passed in a separate invocation, 79 total. Python compile and YAML parse passed. Windows candidate test pending remote CI.
