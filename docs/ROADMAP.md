@@ -55,3 +55,6 @@ Copy a selected top-level folder into an independently encrypted PSafe2 with sep
 
 ### 0.8.4-alpha — import encrypted package
 Receive an independently encrypted single-folder PSafe2 under a new label in an unlocked destination vault. Re-encrypt and verify in one transaction; reject overwriting, self-import, root files and shortcuts. Manual encrypted transport works both ways; automatic profile refresh and cloud reconciliation remain future work.
+
+### 0.8.5-alpha — verified backup staging
+Reopen and authenticate the complete PSafe2 backup before publication, compare ciphertext rows with the source, retain no-overwrite semantics and clean staging files on ordinary failure or cancellation. Automatic scheduling and backup retention are still future work.

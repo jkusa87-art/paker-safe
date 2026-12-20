@@ -362,3 +362,6 @@ Previous remote run 50626699745: 106 Windows tests, Ubuntu, packaged smoke and p
 
 ## 0.8.4-alpha — encrypted package import
 Previous remote run 50630092130: 112 Windows tests, Ubuntu, packaged smoke and publication all passed; downloaded artifact and checksum verified. Local regression: 118 tests run, 117 passed, 1 Windows-only test skipped (92.623 s); all six new import tests passed, including re-encrypted scoped content, source unchanged, existing entries preserved, collision and wrong password refusal, mixed-source refusal, corrupt input and partial transaction rollback. Python compile and YAML parse passed. Windows build, packaged import smoke and prerelease publication pending.
+
+## 0.8.5-alpha — staged backup verification
+Added seven cases: exact ciphertext roundtrip, staged corruption, valid-but-different chunk, authenticated changed manifest, wrong vault identity, cancellation cleanup and late destination collision. Packaged smoke test opens a new backup and verifies its manifest and contents. CI must pass on Windows and Ubuntu before preview publication.

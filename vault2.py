@@ -469,25 +469,57 @@ class ChunkVault:
                             (salt,self._encode(self.items,key,salt)))
         self.salt,self.key = salt,key
 
-    def backup(self, target):
-        self.verify()
-        target = Path(target)
-        fd,tmp = tempfile.mkstemp(prefix=".paker-backup-",dir=target.parent)
-        os.close(fd)
+    def _copy_database(self, path):
+        with closing(sqlite3.connect(path)) as dest:
+            def progress(status, remaining, total):
+                checkpoint("copying")
+            self.db.backup(dest, pages=128, progress=progress)
+
+    def _verify_backup(self, path):
+        # Bind the candidate to this vault and password generation. No password
+        # prompt or plaintext file is necessary while the source is unlocked.
+        def key_provider(salt, vid):
+            if salt != self.salt or vid != self.vid:
+                raise VaultError("authentication")
+            return self.key
+
+        copy = self._open_using(path, key_provider)
         try:
-            dest = sqlite3.connect(tmp)
-            try:
-                def progress(status,remaining,total):
-                    checkpoint("copying")
-                self.db.backup(dest,pages=128,progress=progress)
-            finally:
-                dest.close()
-            with open(tmp,"r+b") as f:
+            if copy.items != self.items:
+                raise VaultError("authentication")
+            copy.verify()
+            # AEAD alone cannot detect replay of an older valid chunk with the
+            # same identity. Compare the exact encrypted rows to the source.
+            sql = "SELECT fid,seq,blob FROM chunks ORDER BY fid,seq"
+            with closing(self.db.execute(sql)) as original, closing(copy.db.execute(sql)) as candidate:
+                while True:
+                    checkpoint("verifying")
+                    left, right = original.fetchone(), candidate.fetchone()
+                    if left != right:
+                        raise VaultError("authentication")
+                    if left is None:
+                        break
+        finally:
+            copy.close()
+
+    def backup(self, target):
+        self._check()
+        target = Path(target)
+        if os.path.lexists(target):
+            raise FileExistsError(target)
+        self.verify()
+        # A private stage groups SQLite's database, journal and lock sidecar.
+        # Publish only after reopening and verifying the staged database.
+        with tempfile.TemporaryDirectory(prefix=".paker-backup-", dir=target.parent) as stage:
+            path = Path(stage) / "backup.psafe2"
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            os.close(fd)
+            self._copy_database(path)
+            self._verify_backup(path)
+            with path.open("r+b") as f:
                 os.fsync(f.fileno())
             checkpoint("publishing")
-            os.link(tmp,target)
-        finally:
-            os.unlink(tmp)
+            os.link(path, target)
 
     @classmethod
     def restore_backup(cls, source, target, password):

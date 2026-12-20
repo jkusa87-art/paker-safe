@@ -19,7 +19,7 @@ from operations import Task
 from recovery import create_kit, recover_copy
 from session_guard import SessionGuard
 
-VERSION = "0.8.4-alpha"
+VERSION = "0.8.5-alpha"
 STRINGS = {
     "title": ("Prywatny pulpit", "Private desktop"),
     "make_recovery": ("Klucz awaryjny", "Recovery kit"),
@@ -122,6 +122,7 @@ STRINGS = {
     "addapp": ("Dodaj skrót Portable", "Add Portable shortcut"),
     "launch": ("Uruchom aplikację", "Launch app"),
     "remove": ("Usuń z sejfu", "Remove from vault"),
+    "backup_verified": ("Kopia PSafe2 sprawdzona i zapisana pod nową nazwą.", "PSafe2 backup verified and saved under a new filename."),
     "backup": ("Zapisz szyfrowaną kopię", "Save encrypted backup"),
     "name": ("Nazwa", "Name"),
     "type": ("Rodzaj", "Type"),
@@ -839,7 +840,7 @@ class App:
         ext = ".psafe2" if isinstance(v, ChunkVault) else ".psafe"
         p = filedialog.asksaveasfilename(parent=self.root, defaultextension=ext, filetypes=[("Paker Safe", "*" + ext)])
         if p and self.vault is v:
-            self.start_job(lambda:v.backup(p),lambda _:self.info("success"))
+            self.start_job(lambda:v.backup(p),lambda _:self.info("backup_verified" if isinstance(v,ChunkVault) else "success"))
 
     def exit(self):
         if self.job:
@@ -904,6 +905,15 @@ def smoke_test():
                 if app.vault.remove_folder(entries[0]) != 2 or ident not in app.vault.items:
                     raise RuntimeError("folder removal smoke")
                 app.vault.verify()
+                backup_path = directory / "backup.psafe2"
+                app.vault.backup(backup_path)
+                backup = ChunkVault.open(backup_path, password)
+                try:
+                    backup.verify()
+                    if backup.items != app.vault.items:
+                        raise RuntimeError("backup verification smoke")
+                finally:
+                    backup.close()
                 from session_guard import WM_WTSSESSION_CHANGE
                 app.session_guard.signal(WM_WTSSESSION_CHANGE, 7)
                 app.tick()
