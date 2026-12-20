@@ -19,7 +19,7 @@ from operations import Task
 from recovery import create_kit, recover_copy
 from session_guard import SessionGuard
 
-VERSION = "0.8.1-alpha"
+VERSION = "0.8.2-alpha"
 STRINGS = {
     "title": ("Prywatny pulpit", "Private desktop"),
     "make_recovery": ("Klucz awaryjny", "Recovery kit"),
@@ -96,6 +96,10 @@ STRINGS = {
     "export": ("Eksportuj plik", "Export file"),
     "folder": ("Dodaj folder", "Import folder"),
     "portable_import": ("Dodaj pakiet Portable", "Import Portable package"),
+    "relocate": ("Zmień nazwę / przenieś", "Rename / move"),
+    "relocate_prompt": ("Podaj nową ścieżkę w sejfie, np. Dokumenty/plik.pdf. Używaj ukośnika /.", "Enter the new vault path, e.g. Documents/file.pdf. Use / as the separator."),
+    "remove_folder": ("Usuń cały folder", "Remove entire folder"),
+    "remove_folder_confirm": ("Usunąć cały folder {label} ({count} plików) z sejfu? Operacja nie usuwa oryginałów ani kopii zapasowych.", "Remove entire folder {label} ({count} files) from the vault? This does not remove original files or backups."),
     "folder_export": ("Eksportuj wybrany folder", "Export selected folder"),
     "portable_label": ("Nazwa folderu pakietu wewnątrz sejfu", "Package folder name inside vault"),
     "portable_notice": ("Wskaż zaufany folder aplikacji Portable z plikiem EXE. Pliki zostaną skopiowane do sejfu, a oryginał pozostanie na dysku. Nie uruchamiamy aplikacji ani nie izolujemy jej procesu. Kontynuować?", "Choose a trusted Portable app folder containing an EXE. Files are copied into the vault; the original stays on disk. Apps are not launched or isolated. Continue?"),
@@ -361,6 +365,11 @@ class App:
         self.search_var = tk.StringVar()
         entry = ttk.Entry(content, textvariable=self.search_var)
         entry.pack(fill="x", pady=(0,8))
+        if isinstance(self.vault, ChunkVault):
+            actions = tk.Frame(content,bg="#101c2a")
+            actions.pack(fill="x",pady=(0,8))
+            self.button(actions,self.t("relocate"),self.relocate_selected).pack(side="left",padx=(0,6))
+            self.button(actions,self.t("remove_folder"),self.remove_selected_folder).pack(side="left")
         table = tk.Frame(content, bg="#101c2a")
         table.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(table, columns=("name", "kind"), show="headings", selectmode="browse")
@@ -749,6 +758,26 @@ class App:
             raise VaultError("exe")
         subprocess.Popen([str(p)], cwd=str(p.parent), shell=False)
 
+    def relocate_selected(self):
+        v, ident = self.vault, self.selected()
+        if not isinstance(v, ChunkVault):
+            raise VaultError("legacy")
+        entry = v.items[ident]
+        if entry["kind"] != "file":
+            raise VaultError("file")
+        old = "/".join([*entry["folder"],entry["name"]])
+        target = simpledialog.askstring("Paker Safe",self.t("relocate_prompt"),initialvalue=old,parent=self.root)
+        if target is not None and self.vault is v:
+            self.start_job(lambda:v.relocate_file(ident,target))
+
+    def remove_selected_folder(self):
+        v, ident = self.vault, self.selected()
+        if not isinstance(v, ChunkVault):
+            raise VaultError("legacy")
+        label, ids = v.folder_members(ident)
+        if messagebox.askyesno("Paker Safe",self.t("remove_folder_confirm").format(label=label,count=len(ids)),parent=self.root) and self.vault is v:
+            self.start_job(lambda:v.remove_folder(ident))
+
     def remove(self):
         v, ident = self.vault, self.selected()
         if messagebox.askyesno("Paker Safe", self.t("removeask"), parent=self.root) and self.vault is v:
@@ -807,6 +836,11 @@ def smoke_test():
                 exported = app.vault.export_folder(entries[0], directory)
                 if (exported / "DemoPackage" / "profile.ini").read_bytes() != b"synthetic profile" or (exported / "demo.txt").exists():
                     raise RuntimeError("portable scope smoke")
+                if not app.vault.relocate_file(ident,"Documents/moved.txt"):
+                    raise RuntimeError("relocation smoke")
+                if app.vault.remove_folder(entries[0]) != 2 or ident not in app.vault.items:
+                    raise RuntimeError("folder removal smoke")
+                app.vault.verify()
                 from session_guard import WM_WTSSESSION_CHANGE
                 app.session_guard.signal(WM_WTSSESSION_CHANGE, 7)
                 app.tick()

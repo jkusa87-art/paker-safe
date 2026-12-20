@@ -59,20 +59,20 @@ jobs:
             PakerSafe-Windows-x64-candidate.zip
             PakerSafe-Windows-x64-candidate.sha256
           if-no-files-found: error
-  publish-081-preview:
+  publish-082-preview:
     needs: windows-candidate
-    if: github.repository == 'jkusa87-art/paker-safe' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.windows-candidate.outputs.version == '0.8.1-alpha'
+    if: github.repository == 'jkusa87-art/paker-safe' && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.windows-candidate.outputs.version == '0.8.2-alpha'
     runs-on: ubuntu-latest
     permissions:
       actions: read
       contents: write
     concurrency:
-      group: publish-paker-safe-081-preview
+      group: publish-paker-safe-082-preview
       cancel-in-progress: false
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      TAG: v0.8.1-alpha
+      TAG: v0.8.2-alpha
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -98,7 +98,7 @@ jobs:
           fi
           gh release create "$TAG" PakerSafe-Windows-x64-candidate.zip PakerSafe-Windows-x64-candidate.sha256 \
             --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "Paker Safe 0.8.1-alpha – Windows x64 preview" \
-            --notes "PL: Niepodpisany pakiet testowy Windows x64. Import szyfrowanego pakietu Portable i eksport wybranego folderu. Aplikacje nie są izolowane ani uruchamiane automatycznie. Rozpakuj cały folder. Nie używaj jako jedynej kopii danych. EN: Unsigned experimental preview. Encrypted Portable folder import and scoped export; no automatic execution or process isolation. Extract the entire folder. Not a stable catalog update. CI run: $GITHUB_RUN_ID."
+            --title "Paker Safe 0.8.2-alpha – Windows x64 preview" \
+            --notes "PL: Niepodpisany pakiet testowy Windows x64. Zmiana nazw i przenoszenie plików w sejfie, usuwanie całego folderu po potwierdzeniu. Aplikacje nie są izolowane. Rozpakuj cały folder. Nie używaj jako jedynej kopii danych. EN: Unsigned experimental preview. Vault file relocation and confirmed atomic folder removal; no process isolation. Extract the entire folder. Not a stable catalog update. CI run: $GITHUB_RUN_ID."
           gh release view "$TAG" --json isPrerelease,isDraft,tagName,assets,url |
             jq -e '.isPrerelease and (.isDraft | not) and (.assets | length == 2)'

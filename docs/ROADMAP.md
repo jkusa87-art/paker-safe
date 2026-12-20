@@ -46,3 +46,6 @@ Best-effort native Windows session notification registration, minimize lock, lat
 
 ### 0.8.1-alpha — Portable package storage
 Encrypted import of a selected EXE-containing folder with unique top-level label; export only the selected top-level folder into a fresh plaintext destination. Compatibility with PSafe2 unchanged. No execution or isolation; automatic profile capture, trusted application adapters, OS sandbox/VM, signed installer and external audit remain future work.
+
+### 0.8.2-alpha — organization
+Transactionally rename/move PSafe2 files and remove a selected top-level folder after confirmation. No container format change; test collision handling, rollback, scoped deletion and preserved chunk identity.

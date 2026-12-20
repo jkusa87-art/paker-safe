@@ -348,8 +348,8 @@ class ChunkVault:
         self._check()
         return self._export_entries(parent, ((i,e) for i,e in self.items.items() if e["kind"]=="file"))
 
-    def export_folder(self, ident, parent):
-        """Export only the selected entry's top-level folder into a fresh directory."""
+    def folder_members(self, ident):
+        """Return the exact top-level folder and member IDs, refusing ambiguous case."""
         self._check()
         entry = self.items.get(ident)
         if not entry or entry["kind"] != "file" or not entry["folder"]:
@@ -359,7 +359,62 @@ class ChunkVault:
                     if e["kind"]=="file" and e["folder"] and e["folder"][0].casefold()==label.casefold()]
         if any(e["folder"][0] != label for _,e in selected):
             raise VaultError("duplicate_path")
-        return self._export_entries(parent, selected)
+        return label, [i for i,_ in selected]
+
+    def export_folder(self, ident, parent):
+        """Export only the selected entry's top-level folder into a fresh directory."""
+        _, ids = self.folder_members(ident)
+        return self._export_entries(parent, ((i,self.items[i]) for i in ids))
+
+    def relocate_file(self, ident, relative_path):
+        """Rename or move a file within the encrypted manifest, not on the host."""
+        self._check()
+        entry = self.items.get(ident)
+        if not entry or entry["kind"] != "file":
+            raise VaultError("file")
+        if not isinstance(relative_path,str):
+            raise VaultError("invalid_name")
+        parts = tuple(relative_path.split("/"))
+        if not all(portable_name(x) for x in parts):
+            raise VaultError("invalid_name")
+        previous = (*entry["folder"], entry["name"])
+        if parts == previous:
+            return False
+        normalized = tuple(x.casefold() for x in parts)
+        # Compare only the moved entry against all others; unrelated old duplicates
+        # can then be repaired individually without rejecting the entire manifest.
+        for other_id, other in self.items.items():
+            checkpoint("reading")
+            if other_id == ident or other["kind"] != "file":
+                continue
+            other_parts = (*other["folder"], other["name"])
+            other_normalized = tuple(x.casefold() for x in other_parts)
+            n = min(len(normalized),len(other_normalized))
+            if normalized[:n] == other_normalized[:n]:
+                raise VaultError("duplicate_path")
+            for depth in range(1,n):
+                if normalized[:depth] == other_normalized[:depth] and parts[:depth] != other_parts[:depth]:
+                    raise VaultError("duplicate_path")
+        items = dict(self.items)
+        items[ident] = {**entry, "name": parts[-1], "folder": list(parts[:-1])}
+        with self.db:
+            self._save(items)
+        self.items = items
+        return True
+
+    def remove_folder(self, ident):
+        """Delete selected top-level folder from this vault in a single transaction."""
+        _, ids = self.folder_members(ident)
+        items = dict(self.items)
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            for member in ids:
+                checkpoint("writing")
+                del items[member]
+                self.db.execute("DELETE FROM chunks WHERE fid=?", (member,))
+            self._save(items)
+        self.items = items
+        return len(ids)
 
     def add_app(self, path):
         self._check()

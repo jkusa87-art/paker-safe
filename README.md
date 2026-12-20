@@ -1,5 +1,5 @@
 # Paker Safe – Private Desktop
-**0.8.1-alpha – experimental source preview / eksperymentalna wersja źródłowa.**
+**0.8.2-alpha – experimental source preview / eksperymentalna wersja źródłowa.**
 
 PL | Prywatny pulpit z lokalnym szyfrowanym sejfem. Nie jest piaskownicą ani maszyną wirtualną. Nie przechowuj jedynej kopii ważnych plików. Brak audytu zewnętrznego i interaktywnych testów Windows.
 
@@ -82,3 +82,9 @@ EN: Windows session notifications (lock, logoff and disconnect) and suspend sign
 PL: Wybierz **Dodaj pakiet Portable**, wskaż zaufany folder zawierający EXE i nazwę pakietu. Program kopiuje pliki oraz podfoldery do PSafe2, nie uruchamia EXE, nie usuwa oryginału i nie zmienia formatu sejfu. Aby wydobyć pakiet, wybierz dowolny jego plik i **Eksportuj wybrany folder**. Powstaje nowy niezaszyfrowany folder zawierający tylko dane wybranego pakietu. Nie jest to bezpieczne środowisko uruchomieniowe ani automatyczna synchronizacja profilu; pamięć, rejestr Windows i zapisy aplikacji poza folderem nie są chronione przez Paker Safe. Nie eksportuj na niezaufany lub współdzielony dysk. Puste foldery nie są zapisywane.
 
 EN: Choose **Import Portable package** and select a trusted EXE-containing folder and package label. Files are copied into PSafe2 without launching executables, deleting originals or changing the vault format. Select any contained file and **Export selected folder** to create a fresh plaintext folder containing only that package. No automatic execution, process isolation, profile synchronization or protection of external registry/files. Empty directories are not stored.
+
+## 0.8.2-alpha: organize vault files / porządkowanie plików
+
+PL: Wybierz plik i **Zmień nazwę / przenieś**, a następnie wpisz ścieżkę względną wewnątrz sejfu, np. Dokumenty/2026/faktura.pdf. Identyfikator pliku i jego zaszyfrowane fragmenty pozostają niezmienione; zmienia się wyłącznie szyfrowany manifest. Kolizje nazw i ścieżki nieprzenośne są odrzucane. **Usuń cały folder** usuwa wszystkie pliki wybranego folderu najwyższego poziomu po wyraźnym potwierdzeniu nazwy i liczby plików, w jednej transakcji. Nie usuwa oryginałów poza sejfem ani kopii zapasowych. Nie jest to bezpieczne nadpisanie dysku. Wymaga PSafe2.
+
+EN: Select a file and **Rename / move** using a relative vault path. The file ID and encrypted chunks remain unchanged; only the authenticated encrypted manifest changes. Collisions and invalid paths are rejected. **Remove entire folder** deletes all files in the selected top-level folder after confirming its name and file count, in one transaction. Host originals and backups remain; this is not physical secure erasure. PSafe2 only.
