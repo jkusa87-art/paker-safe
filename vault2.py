@@ -12,6 +12,7 @@ import uuid
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from vault import Vault, VaultError, FileLock, derive, safe_name
+from operations import checkpoint
 
 CHUNK = 1024 * 1024
 MAX_ITEMS = 10000
@@ -67,7 +68,7 @@ class ChunkVault:
 
     def _connect(self):
         # mode=rw refuses accidental creation for an invalid path.
-        self.db = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True, timeout=1)
+        self.db = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True, timeout=1, check_same_thread=False)
         self.db.execute("PRAGMA trusted_schema=OFF")
         self.db.execute("PRAGMA secure_delete=ON")
         self.db.execute("PRAGMA locking_mode=EXCLUSIVE")
@@ -154,6 +155,7 @@ class ChunkVault:
                     manifest_aad(self.vid, salt if salt is not None else self.salt))
 
     def _save(self, items):
+        checkpoint("publishing")
         self.db.execute("UPDATE meta SET blob=? WHERE id=1", (self._encode(items),))
 
     def _import(self, entries):
@@ -162,6 +164,7 @@ class ChunkVault:
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             for path, folder in entries:
+                checkpoint("encrypting")
                 p = Path(path)
                 if len(items) >= MAX_ITEMS or not all(portable_name(x) for x in [*folder, p.name]):
                     raise VaultError("invalid_name" if len(items)<MAX_ITEMS else "size")
@@ -181,6 +184,7 @@ class ChunkVault:
                         self.db.execute("INSERT INTO chunks VALUES (?,?,?)",
                                         (ident, seq, seal(self.key, data, chunk_aad(self.vid, ident, seq))))
                         seq += 1
+                        checkpoint("encrypting", len(data))
                     end = os.fstat(f.fileno())
                     if size != start.st_size or end.st_size != start.st_size or end.st_mtime_ns != start.st_mtime_ns:
                         raise VaultError("conflict")
@@ -217,11 +221,13 @@ class ChunkVault:
         cursor = self.db.execute("SELECT seq,blob FROM chunks WHERE fid=? ORDER BY seq", (ident,))
         for expected in range(n):
             row = cursor.fetchone()
+            checkpoint("verifying")
             if not row or row[0] != expected:
                 raise VaultError("authentication")
             plain = unseal(self.key, row[1], chunk_aad(self.vid, ident, expected))
             if len(plain) != min(CHUNK, entry["size"] - expected*CHUNK):
                 raise VaultError("authentication")
+            checkpoint("verifying", len(plain))
             yield expected, plain
         if cursor.fetchone() is not None:
             raise VaultError("authentication")
@@ -247,8 +253,10 @@ class ChunkVault:
             with os.fdopen(fd, "wb") as f:
                 for _, plain in self._chunks(ident, entry):
                     f.write(plain)
+                    checkpoint()
                 f.flush()
                 os.fsync(f.fileno())
+            checkpoint("publishing")
             os.link(tmp, target)
         finally:
             os.unlink(tmp)
@@ -318,10 +326,12 @@ class ChunkVault:
                 if entry["kind"] != "file":
                     continue
                 for seq in range((entry["size"] + CHUNK - 1)//CHUNK):
+                    checkpoint("encrypting")
                     aad = chunk_aad(self.vid, ident, seq)
                     raw = self.db.execute("SELECT blob FROM chunks WHERE fid=? AND seq=?",(ident,seq)).fetchone()[0]
                     self.db.execute("UPDATE chunks SET blob=? WHERE fid=? AND seq=?",
                                     (seal(key, unseal(self.key,raw,aad),aad),ident,seq))
+            checkpoint("publishing")
             self.db.execute("UPDATE meta SET salt=?,blob=? WHERE id=1",
                             (salt,self._encode(self.items,key,salt)))
         self.salt,self.key = salt,key
@@ -334,11 +344,14 @@ class ChunkVault:
         try:
             dest = sqlite3.connect(tmp)
             try:
-                self.db.backup(dest)
+                def progress(status,remaining,total):
+                    checkpoint("copying")
+                self.db.backup(dest,pages=128,progress=progress)
             finally:
                 dest.close()
             with open(tmp,"r+b") as f:
                 os.fsync(f.fileno())
+            checkpoint("publishing")
             os.link(tmp,target)
         finally:
             os.unlink(tmp)

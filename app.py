@@ -13,10 +13,28 @@ from vault import Vault, VaultError, safe_name
 from vault2 import ChunkVault, vault_type
 from transfers import migrate_legacy, create_snapshot
 from drive import DriveError, authorize
+from operations import Task
 
-VERSION = "0.5.0-alpha"
+VERSION = "0.6.0-alpha"
 STRINGS = {
     "title": ("Prywatny pulpit", "Private desktop"),
+    "working": ("Przetwarzanie…", "Working…"),
+    "authenticating": ("Uwierzytelnianie", "Authenticating"),
+    "reading": ("Odczyt", "Reading"),
+    "writing": ("Zapis", "Writing"),
+    "encrypting": ("Szyfrowanie", "Encrypting"),
+    "verifying": ("Weryfikacja", "Verifying"),
+    "copying": ("Kopiowanie", "Copying"),
+    "publishing": ("Zatwierdzanie zapisu", "Publishing"),
+    "uploading": ("Wysyłanie do chmury", "Uploading"),
+    "downloading": ("Pobieranie z chmury", "Downloading"),
+    "cancel": ("Anuluj operację", "Cancel operation"),
+    "cancel_pending": ("Anulowanie przy najbliższym bezpiecznym punkcie…", "Cancelling at the next safe checkpoint…"),
+    "cancelled": ("Operacja została przerwana. Przy transferze sprawdź, czy w Google nie pozostała kopia.", "Operation interrupted. For a transfer, check whether a copy remains in Google."),
+    "lock_pending": ("Blokada po zakończeniu bezpiecznego zatrzymania", "Lock after safe stop"),
+    "completed_before_cancel": ("Operacja zakończyła się przed skutecznym anulowaniem.", "Operation completed before cancellation took effect."),
+    "working_private": ("Nazwy i dokumenty są ukryte podczas operacji.", "Names and documents are hidden during the operation."),
+
     "locked": ("Sejf zablokowany", "Vault locked"),
     "unlocked": ("Sejf odblokowany", "Vault unlocked"),
     "intro": ("Twórz lub otwieraj szyfrowane sejfy lokalne.", "Create or open encrypted local vaults."),
@@ -105,6 +123,10 @@ class App:
         self.drive = None
         self.drive_pending = False
         self.drive_generation = 0
+        self.job = None
+        self.lock_after_job = False
+        self.exit_after_job = False
+        self.job_done = None
         root.title("Paker Safe – " + VERSION)
         root.geometry("1050x780")
         root.minsize(840, 720)
@@ -118,7 +140,7 @@ class App:
         root.bind_all("<KeyPress>", self.activity)
         root.bind_all("<ButtonPress>", self.activity)
         root.protocol("WM_DELETE_WINDOW", self.exit)
-        root.bind("<Control-l>", lambda _event: self.lock() if self.vault else None)
+        root.bind("<Control-l>", lambda _event: self.lock() if self.vault or self.drive or self.job else None)
         self.render()
         root.after(1000, self.tick)
 
@@ -129,7 +151,7 @@ class App:
         self.last = time.monotonic()
 
     def tick(self):
-        if (self.vault or self.drive) and time.monotonic() - self.last >= IDLE:
+        if (self.vault or self.drive or getattr(self,"job",None)) and time.monotonic() - self.last >= IDLE:
             self.lock()
         self.root.after(1000, self.tick)
 
@@ -143,6 +165,8 @@ class App:
                          relief="flat", padx=12, pady=9, font=("Segoe UI", 10), cursor="hand2")
 
     def safe(self, action):
+        if self.job and action not in (self.cancel_job,self.lock,self.exit):
+            return
         try:
             action()
         except (VaultError, DriveError) as e:
@@ -152,6 +176,70 @@ class App:
 
     def error(self, key):
         messagebox.showerror(self.t("err"), self.t(key), parent=self.root)
+
+    def start_job(self,func,done=None):
+        if self.job:
+            return
+        self.job_done=done
+        self.lock_after_job=self.exit_after_job=False
+        self.activity()
+        self.job=Task(func)
+        self.render()
+        self.root.after(100,self.poll_job)
+
+    def cancel_job(self):
+        if self.job:
+            self.job.control.cancel()
+            self.render()
+
+    def poll_job(self):
+        job=self.job
+        if not job:
+            return
+        result=job.poll()
+        if result is None:
+            progress=job.control.progress()
+            label=self.t(progress.phase)
+            if progress.bytes_done:
+                label+=f" · {progress.bytes_done / (1024*1024):.1f} MiB"
+            if job.control.cancelled:
+                label=self.t("cancel_pending")
+            self.progress_label.configure(text=label)
+            self.root.after(100,self.poll_job)
+            return
+        status,value=result
+        done=self.job_done
+        lock,exit_=self.lock_after_job,self.exit_after_job
+        self.job=self.job_done=None
+        self.lock_after_job=self.exit_after_job=False
+        if lock or exit_:
+            if status=="ok" and isinstance(value,(Vault,ChunkVault)):
+                value.close()
+            if exit_:
+                self.exit()
+            else:
+                self.lock()
+                if status=="ok":
+                    self.info("completed_before_cancel")
+                elif status=="cancelled":
+                    self.info("cancelled")
+                else:
+                    self.error(value if value in STRINGS else "generic")
+            return
+        self.activity()
+        self.render()
+        if status=="ok":
+            if done:
+                self.safe(lambda:done(value))
+            elif job.control.cancelled:
+                self.info("completed_before_cancel")
+        elif status=="cancelled":
+            messagebox.showinfo("Paker Safe",self.t("cancelled"),parent=self.root)
+        else:
+            self.error(value if value in STRINGS else "generic")
+
+    def info(self,key,suffix=""):
+        messagebox.showinfo("Paker Safe",self.t(key)+suffix,parent=self.root)
 
     def render(self):
         if hasattr(self, "search_var"):
@@ -166,6 +254,20 @@ class App:
         head = tk.Frame(self.panel, bg="#101c2a")
         head.pack(fill="x", padx=28, pady=(22, 8))
         self.label(head, "PAKER SAFE", 23, "#ffffff").pack(side="left")
+        if self.job:
+            body=tk.Frame(self.panel,bg="#172a3d")
+            body.pack(fill="both",expand=True,padx=28,pady=24)
+            self.label(body,self.t("working_private"),14,"#ffffff").pack(pady=(90,20))
+            self.progress_label=self.label(body,self.t("working"),14)
+            self.progress_label.pack(pady=12)
+            bar=ttk.Progressbar(body,mode="indeterminate",length=360)
+            bar.pack(pady=12)
+            bar.start(16)
+            self.button(body,self.t("cancel"),self.cancel_job).pack(pady=8)
+            self.button(body,self.t("lock"),self.lock).pack(pady=8)
+            if self.lock_after_job or self.exit_after_job:
+                self.label(body,self.t("lock_pending")).pack(pady=12)
+            return
         self.button(head, "EN" if self.lang == 0 else "PL", self.toggle).pack(side="right")
         self.label(self.panel, self.t("title"), 16, "#ffffff").pack(anchor="w", padx=28)
         self.label(self.panel, self.t("notice"), 10, "#e6b96b").pack(anchor="w", padx=28, pady=(5, 15))
@@ -264,11 +366,18 @@ class App:
             if pwd != confirm:
                 self.error("mismatch")
                 return
-        self.vault = (ChunkVault.create if create else vault_type(path).open)(path, pwd)
-        self.activity()
-        self.render()
+        def accept(v):
+            self.vault=v
+            self.activity()
+            self.render()
+        self.start_job(lambda:(ChunkVault.create if create else vault_type(path).open)(path,pwd),accept)
 
     def lock(self):
+        if self.job:
+            if not self.lock_after_job:
+                self.lock_after_job=True
+                self.cancel_job()
+            return
         self.drive_generation+=1
         if self.drive:
             self.drive.close()
@@ -313,10 +422,11 @@ class App:
             self.drive=client
             self.activity()
             self.render()
-            if err:
-                self.error(err if err in STRINGS else "drive_auth")
-            else:
-                messagebox.showinfo("Paker Safe",self.t("drive_connected"),parent=self.root)
+            if not self.job:
+                if err:
+                    self.error(err if err in STRINGS else "drive_auth")
+                else:
+                    self.info("drive_connected")
         self.root.after(200,check)
 
     def disconnect_drive(self):
@@ -335,12 +445,15 @@ class App:
         pwd=simpledialog.askstring("Paker Safe",self.t("current_password"),show="*",parent=self.root)
         if pwd is None or self.vault is not v or self.drive is not client:
             return
-        meta=client.upload_vault(v,pwd)
-        messagebox.showinfo("Paker Safe",self.t("drive_uploaded")+"\n"+meta["name"],parent=self.root)
+        self.start_job(lambda:client.upload_vault(v,pwd),lambda meta:self.info("drive_uploaded","\n"+meta["name"]))
 
     def restore_drive(self):
         client=self.drive
-        items=client.list_snapshots()
+        self.start_job(client.list_snapshots,lambda items:self.choose_drive_snapshot(client,items))
+
+    def choose_drive_snapshot(self,client,items):
+        if self.drive is not client:
+            return
         if not items:
             self.error("drive_empty")
             return
@@ -370,8 +483,7 @@ class App:
             return
         target=filedialog.asksaveasfilename(parent=self.root,defaultextension=ext,filetypes=[("Paker Safe","*"+ext)])
         if target and self.drive is client:
-            client.restore_snapshot(record["id"],target,pwd)
-            messagebox.showinfo("Paker Safe",self.t("restored"),parent=self.root)
+            self.start_job(lambda:client.restore_snapshot(record["id"],target,pwd),lambda _:self.info("restored"))
 
     def migrate(self):
         source = filedialog.askopenfilename(parent=self.root, filetypes=[("Paker Safe 1", "*.psafe")])
@@ -383,8 +495,7 @@ class App:
         target = filedialog.asksaveasfilename(parent=self.root, defaultextension=".psafe2", filetypes=[("Paker Safe 2", "*.psafe2")])
         if not target:
             return
-        migrate_legacy(source, target, pwd)
-        messagebox.showinfo("Paker Safe", self.t("migration_done"), parent=self.root)
+        self.start_job(lambda:migrate_legacy(source,target,pwd),lambda _:self.info("migration_done"))
 
     def snapshot(self):
         v = self.vault
@@ -396,15 +507,13 @@ class App:
         pwd = simpledialog.askstring("Paker Safe", self.t("current_password"), show="*", parent=self.root)
         if pwd is None or self.vault is not v:
             return
-        target = create_snapshot(v, folder, pwd)
-        messagebox.showinfo("Paker Safe", self.t("snapshot_done") + "\n" + str(target), parent=self.root)
+        self.start_job(lambda:create_snapshot(v,folder,pwd),lambda target:self.info("snapshot_done","\n"+str(target)))
 
     def import_file(self):
         v = self.vault
         paths = filedialog.askopenfilenames(parent=self.root)
         if paths and self.vault is v:
-            v.import_files(paths)
-            self.render()
+            self.start_job(lambda:v.import_files(paths))
 
     def import_folder(self):
         v = self.vault
@@ -412,8 +521,7 @@ class App:
             raise VaultError("legacy")
         folder = filedialog.askdirectory(parent=self.root)
         if folder and self.vault is v:
-            v.import_folder(folder)
-            self.render()
+            self.start_job(lambda:v.import_folder(folder))
 
     def export_tree(self):
         v = self.vault
@@ -423,14 +531,13 @@ class App:
             return
         parent = filedialog.askdirectory(parent=self.root)
         if parent and self.vault is v:
-            target = v.export_tree(parent)
-            messagebox.showinfo("Paker Safe", self.t("success") + "\n" + str(target), parent=self.root)
+            self.start_job(lambda:v.export_tree(parent),lambda target:self.info("success","\n"+str(target)))
 
     def verify(self):
         if not isinstance(self.vault, ChunkVault):
             raise VaultError("legacy")
-        self.vault.verify()
-        messagebox.showinfo("Paker Safe", self.t("verified"), parent=self.root)
+        v=self.vault
+        self.start_job(v.verify,lambda _:self.info("verified"))
 
     def change_password(self):
         v = self.vault
@@ -448,9 +555,10 @@ class App:
         if confirm != new:
             self.error("mismatch")
             return
-        v.change_password(old, new)
-        self.lock()
-        messagebox.showinfo("Paker Safe", self.t("success"), parent=self.root)
+        def done(_):
+            self.lock()
+            self.info("success")
+        self.start_job(lambda:v.change_password(old,new),done)
 
     def restore_backup(self):
         source = filedialog.askopenfilename(parent=self.root, filetypes=[("Paker Safe 2", "*.psafe2"), ("Paker Safe 1", "*.psafe")])
@@ -464,15 +572,13 @@ class App:
         target = filedialog.asksaveasfilename(parent=self.root, defaultextension=ext, filetypes=[("Paker Safe", "*" + ext)])
         if not target:
             return
-        kind.restore_backup(source, target, password)
-        messagebox.showinfo("Paker Safe", self.t("restored"), parent=self.root)
+        self.start_job(lambda:kind.restore_backup(source,target,password),lambda _:self.info("restored"))
 
     def add_app(self):
         v = self.vault
         p = filedialog.askopenfilename(parent=self.root, filetypes=[("EXE", "*.exe")])
         if p and self.vault is v:
-            v.add_app(p)
-            self.render()
+            self.start_job(lambda:v.add_app(p))
 
     def selected(self):
         s = self.tree.selection()
@@ -489,8 +595,7 @@ class App:
         name = v.items[ident]["name"]
         p = filedialog.asksaveasfilename(parent=self.root, initialfile=name if safe_name(name) else "export")
         if p and self.vault is v:
-            v.export_file(ident, p)
-            messagebox.showinfo("Paker Safe", self.t("success"), parent=self.root)
+            self.start_job(lambda:v.export_file(ident,p),lambda _:self.info("success"))
 
     def launch(self):
         v, ident = self.vault, self.selected()
@@ -509,18 +614,20 @@ class App:
     def remove(self):
         v, ident = self.vault, self.selected()
         if messagebox.askyesno("Paker Safe", self.t("removeask"), parent=self.root) and self.vault is v:
-            v.remove(ident)
-            self.render()
+            self.start_job(lambda:v.remove(ident))
 
     def backup(self):
         v = self.vault
         ext = ".psafe2" if isinstance(v, ChunkVault) else ".psafe"
         p = filedialog.asksaveasfilename(parent=self.root, defaultextension=ext, filetypes=[("Paker Safe", "*" + ext)])
         if p and self.vault is v:
-            v.backup(p)
-            messagebox.showinfo("Paker Safe", self.t("success"), parent=self.root)
+            self.start_job(lambda:v.backup(p),lambda _:self.info("success"))
 
     def exit(self):
+        if self.job:
+            self.exit_after_job=True
+            self.cancel_job()
+            return
         if self.drive:
             self.drive.close()
         if self.vault:

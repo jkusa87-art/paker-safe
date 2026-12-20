@@ -9,6 +9,7 @@ from pathlib import Path
 import tempfile
 import uuid
 
+from operations import checkpoint
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
@@ -24,8 +25,11 @@ class VaultError(Exception):
 
 
 def derive(password, salt):
-    return Argon2id(salt=salt, length=32, iterations=3, lanes=4,
+    checkpoint("authenticating")
+    key = Argon2id(salt=salt, length=32, iterations=3, lanes=4,
                     memory_cost=65536).derive(password.encode("utf-8"))
+    checkpoint()
+    return key
 
 
 def read_limited(path, limit):
@@ -37,6 +41,7 @@ def read_limited(path, limit):
         data = f.read(limit + 1)
     if len(data) > limit:
         raise VaultError("size")
+    checkpoint("reading", len(data))
     return data
 
 
@@ -49,12 +54,14 @@ def serialize(items):
 
 
 def atomic_write(path, data, exclusive=False):
+    checkpoint("writing")
     fd, temp = tempfile.mkstemp(prefix=".pakersafe-", dir=path.parent)
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
+        checkpoint("publishing")
         if exclusive:
             # Atomically refuse to replace an existing target (NTFS or POSIX).
             os.link(temp, path)

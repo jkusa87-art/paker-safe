@@ -8,6 +8,7 @@ import tempfile
 import uuid
 
 from vault import Vault, VaultError, derive
+from operations import checkpoint
 from vault2 import ChunkVault, CHUNK, MAX_ITEMS, portable_name, seal, chunk_aad
 
 
@@ -61,6 +62,7 @@ def migrate_legacy(source, target, password, new_password=None):
                             expected[ident] = {"kind": "file", "name": name, "folder": [], "size": len(data)}
                             for seq, start in enumerate(range(0, len(data), CHUNK)):
                                 chunk = data[start:start+CHUNK]
+                                checkpoint("encrypting",len(chunk))
                                 new.db.execute("INSERT INTO chunks VALUES (?,?,?)",
                                                (ident,seq,seal(new.key,chunk,chunk_aad(new.vid,ident,seq))))
                         else:
@@ -85,6 +87,7 @@ def migrate_legacy(source, target, password, new_password=None):
                 check.close()
             with path.open("r+b") as f:
                 os.fsync(f.fileno())
+            checkpoint("publishing")
             os.link(path, target)
             return target
     finally:
@@ -111,5 +114,6 @@ def create_snapshot(vault, folder, password):
         _checked_copy(path,password,kind,vault.items)
         with path.open("r+b") as f:
             os.fsync(f.fileno())
+        checkpoint("publishing")
         os.link(path,target)
     return target

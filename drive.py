@@ -19,6 +19,7 @@ import webbrowser
 from vault import VaultError
 from vault2 import ChunkVault, vault_type
 from transfers import create_snapshot
+from operations import checkpoint
 
 SCOPE = "https://www.googleapis.com/auth/drive.file"
 AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -187,6 +188,7 @@ def _digests(path):
     size=0
     with open(path,"rb") as f:
         for chunk in iter(lambda:f.read(BLOCK),b""):
+            checkpoint("verifying",len(chunk))
             sha.update(chunk); md5.update(chunk); size+=len(chunk)
     return size,sha.hexdigest(),md5.hexdigest()
 
@@ -219,6 +221,7 @@ class DriveClient:
     def list_snapshots(self):
         result=[]; page=None
         for _ in range(100):
+            checkpoint("downloading")
             args=dict(q="trashed = false and appProperties has { key='pakerSafe' and value='snapshot-v1' }",
                       fields="nextPageToken,files("+FIELDS+")",pageSize="100",orderBy="createdTime desc")
             if page:
@@ -250,6 +253,7 @@ class DriveClient:
         if size<=0 or size>MAX_DOWNLOAD:
             raise DriveError("drive_failed")
         meta=json.dumps(dict(name=path.name,mimeType="application/octet-stream",appProperties=MARKER)).encode()
+        checkpoint("uploading")
         with self._call("POST",_url(UPLOAD,uploadType="resumable",fields=FIELDS),
                         {"Content-Type":"application/json","X-Upload-Content-Type":"application/octet-stream",
                          "X-Upload-Content-Length":str(size)},meta) as resp:
@@ -262,6 +266,7 @@ class DriveClient:
         cursor=0
         with path.open("rb") as f:
             while cursor<size:
+                checkpoint("uploading")
                 block=f.read(min(BLOCK,size-cursor))
                 if not block:
                     raise DriveError("drive_failed")
@@ -273,11 +278,13 @@ class DriveClient:
                         if resp.status!=308 or resp.headers.get("Range")!=f"bytes=0-{end}":
                             raise DriveError("drive_failed")
                     cursor=end+1
+                    checkpoint("uploading",len(block))
                 else:
                     if resp.status not in (200,201):
                         resp.close()
                         raise DriveError("drive_failed")
                     actual=_metadata(_json(resp))
+                    checkpoint("uploading",len(block))
                     verify_transfer(path,actual)
                     return actual
         raise DriveError("drive_failed")
@@ -308,6 +315,7 @@ class DriveClient:
             with self._call("GET",_url(API+"/"+_file_id(ident),alt="media")) as response, path.open("xb") as f:
                 for chunk in iter(lambda:response.read(BLOCK),b""):
                     count+=len(chunk)
+                    checkpoint("downloading",len(chunk))
                     if count>size:
                         raise DriveError("drive_integrity")
                     f.write(chunk)
@@ -324,5 +332,6 @@ class DriveClient:
                     vault.verify()
             finally:
                 vault.close()
+            checkpoint("publishing")
             os.link(path,target)
             return target
