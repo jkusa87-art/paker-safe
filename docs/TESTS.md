@@ -350,3 +350,6 @@ Local results: 77 existing regression tests passed (65.671 s) and two new cursor
 
 ## 0.8.0-alpha – session guard
 Local regression: 87 tests run, 86 passed, 1 skipped (native HWND test requires Windows), 31.826 s. New logic: lock/disconnect/logoff/suspend signal latch, unrelated events, minimize, pending OAuth invalidation and native synthetic-message test. Python compile and workflow YAML parse passed. Actual Windows session transitions and manual UI acceptance are not verified; CI build and gated prerelease pending.
+
+## 0.8.1-alpha — Portable package storage
+Previous 0.8.0-alpha remote run 50621901449 passed all 87 Windows tests (including synthetic HWND message), Ubuntu and EXE smoke, then published the verified unsigned preview. Local 0.8.1-alpha regression: 95 tests run, 94 passed, 1 Windows-only test skipped (55.553 s); 8 new portable storage tests all passed. Tests cover selective export, preserved original, encrypted filename/content, collision refusal, self-import refusal, EXE requirement, root-file refusal, rollback and plaintext folder cleanup on cancellation. Python compile and YAML parse passed. Actual Windows release build, new packaged smoke and interactive acceptance remain to be verified.

@@ -19,7 +19,7 @@ from operations import Task
 from recovery import create_kit, recover_copy
 from session_guard import SessionGuard
 
-VERSION = "0.8.0-alpha"
+VERSION = "0.8.1-alpha"
 STRINGS = {
     "title": ("Prywatny pulpit", "Private desktop"),
     "make_recovery": ("Klucz awaryjny", "Recovery kit"),
@@ -95,6 +95,12 @@ STRINGS = {
     "invalid_name": ("Nieobsługiwana nazwa pliku.", "Unsupported filename."),
     "export": ("Eksportuj plik", "Export file"),
     "folder": ("Dodaj folder", "Import folder"),
+    "portable_import": ("Dodaj pakiet Portable", "Import Portable package"),
+    "folder_export": ("Eksportuj wybrany folder", "Export selected folder"),
+    "portable_label": ("Nazwa folderu pakietu wewnątrz sejfu", "Package folder name inside vault"),
+    "portable_notice": ("Wskaż zaufany folder aplikacji Portable z plikiem EXE. Pliki zostaną skopiowane do sejfu, a oryginał pozostanie na dysku. Nie uruchamiamy aplikacji ani nie izolujemy jej procesu. Kontynuować?", "Choose a trusted Portable app folder containing an EXE. Files are copied into the vault; the original stays on disk. Apps are not launched or isolated. Continue?"),
+    "select_folder": ("Wybierz plik znajdujący się w folderze sejfu.", "Select a file inside a vault folder."),
+    "self_import": ("Nie można importować otwartego sejfu ani jego plików roboczych.", "Cannot import the open vault or its working files."),
     "export_tree": ("Eksportuj wszystkie pliki", "Export all files"),
     "duplicate_path": ("Powtarzające się ścieżki. Wyeksportuj pliki osobno.", "Duplicate paths. Export files individually."),
     "verified": ("Sprawdzono integralność wszystkich fragmentów.", "All chunks authenticated."),
@@ -345,7 +351,8 @@ class App:
                             ("addapp", self.add_app), ("launch", self.launch),
                             ("remove", self.remove), ("backup", self.backup),
                             ("change_password", self.change_password), ("folder", self.import_folder),
-                            ("export_tree", self.export_tree), ("verify", self.verify)]:
+                            ("export_tree", self.export_tree), ("portable_import", self.import_portable),
+                            ("folder_export", self.export_folder), ("verify", self.verify)]:
             self.button(sidebar, self.t(key), action, key == "import").pack(fill="x", padx=9, pady=3)
         self.label(sidebar, self.t("cloud"), 10).pack(padx=10, pady=18)
         content = tk.Frame(body, bg="#101c2a")
@@ -627,6 +634,33 @@ class App:
         if folder and self.vault is v:
             self.start_job(lambda:v.import_folder(folder))
 
+    def import_portable(self):
+        v = self.vault
+        if not isinstance(v, ChunkVault):
+            raise VaultError("legacy")
+        if not messagebox.askyesno("Paker Safe", self.t("portable_notice"), parent=self.root) or self.vault is not v:
+            return
+        folder = filedialog.askdirectory(parent=self.root)
+        if not folder or self.vault is not v:
+            return
+        label = simpledialog.askstring("Paker Safe", self.t("portable_label"), initialvalue=Path(folder).name, parent=self.root)
+        if label and self.vault is v:
+            self.start_job(lambda:v.import_portable(folder,label))
+
+    def export_folder(self):
+        v = self.vault
+        if not isinstance(v, ChunkVault):
+            raise VaultError("legacy")
+        ident = self.selected()
+        entry = v.items[ident]
+        if entry["kind"] != "file" or not entry.get("folder"):
+            raise VaultError("select_folder")
+        if not messagebox.askyesno("Paker Safe",self.t("exportwarn"),parent=self.root) or self.vault is not v:
+            return
+        parent = filedialog.askdirectory(parent=self.root)
+        if parent and self.vault is v:
+            self.start_job(lambda:v.export_folder(ident,parent),lambda target:self.info("success","\n"+str(target)))
+
     def export_tree(self):
         v = self.vault
         if not isinstance(v, ChunkVault):
@@ -765,6 +799,14 @@ def smoke_test():
                 app.vault.export_file(ident, directory / "out.txt")
                 if (directory / "out.txt").read_bytes() != b"synthetic data":
                     raise RuntimeError("smoke roundtrip")
+                portable = directory / "portable"
+                portable.mkdir()
+                (portable / "demo.exe").write_bytes(b"synthetic executable not runnable")
+                (portable / "profile.ini").write_bytes(b"synthetic profile")
+                entries = app.vault.import_portable(portable, "DemoPackage")
+                exported = app.vault.export_folder(entries[0], directory)
+                if (exported / "DemoPackage" / "profile.ini").read_bytes() != b"synthetic profile" or (exported / "demo.txt").exists():
+                    raise RuntimeError("portable scope smoke")
                 from session_guard import WM_WTSSESSION_CHANGE
                 app.session_guard.signal(WM_WTSSESSION_CHANGE, 7)
                 app.tick()

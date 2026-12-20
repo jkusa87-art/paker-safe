@@ -43,3 +43,6 @@ Explicit read-cursor closure during cancellation, early cancellation checkpoint 
 
 ### 0.8.0-alpha — session privacy
 Best-effort native Windows session notification registration, minimize lock, latch-based cancellation, invalidation of pending OAuth on lock. Real lock, logoff, remote disconnect and suspend acceptance tests are still required. Windows preview is published only after CI and checksum gates, never as latest or in the stable Paker catalog.
+
+### 0.8.1-alpha — Portable package storage
+Encrypted import of a selected EXE-containing folder with unique top-level label; export only the selected top-level folder into a fresh plaintext destination. Compatibility with PSafe2 unchanged. No execution or isolation; automatic profile capture, trusted application adapters, OS sandbox/VM, signed installer and external audit remain future work.

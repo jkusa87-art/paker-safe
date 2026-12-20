@@ -1,5 +1,5 @@
 # Paker Safe – Private Desktop
-**0.8.0-alpha – experimental source preview / eksperymentalna wersja źródłowa.**
+**0.8.1-alpha – experimental source preview / eksperymentalna wersja źródłowa.**
 
 PL | Prywatny pulpit z lokalnym szyfrowanym sejfem. Nie jest piaskownicą ani maszyną wirtualną. Nie przechowuj jedynej kopii ważnych plików. Brak audytu zewnętrznego i interaktywnych testów Windows.
 
@@ -76,3 +76,9 @@ CI tworzy samodzielny folder Windows x64 po zaliczeniu obu zestawów testów, ur
 PL: Na Windows program próbuje zarejestrować powiadomienia bieżącej sesji (blokada, wylogowanie, rozłączenie) i obsługuje sygnał uśpienia. Blokada okna następuje również przy minimalizacji. W trakcie pracy w tle blokada anuluje operację i zamyka sejf dopiero po bezpiecznym zakończeniu. Stan rejestracji jest widoczny; w razie niepowodzenia pozostaje blokada ręczna, czasowa i przy minimalizacji. Nie jest to izolacja procesów; zewnętrzne programy, wyeksportowane pliki i natywne okna dialogowe mogą pozostać niezabezpieczone. Dostarczenie rzeczywistych komunikatów Windows wymaga ręcznego testu.
 
 EN: Windows session notifications (lock, logoff and disconnect) and suspend signals are handled on a best-effort basis; minimizing the window also requests lock. Background work is cancelled cooperatively before closing the vault. The UI shows registration status; if unavailable, manual, idle and minimize lock still apply. External processes, exported files and native dialogs are not isolated. Real OS events require manual acceptance testing.
+
+## 0.8.1-alpha: encrypted Portable folders / szyfrowane foldery Portable
+
+PL: Wybierz **Dodaj pakiet Portable**, wskaż zaufany folder zawierający EXE i nazwę pakietu. Program kopiuje pliki oraz podfoldery do PSafe2, nie uruchamia EXE, nie usuwa oryginału i nie zmienia formatu sejfu. Aby wydobyć pakiet, wybierz dowolny jego plik i **Eksportuj wybrany folder**. Powstaje nowy niezaszyfrowany folder zawierający tylko dane wybranego pakietu. Nie jest to bezpieczne środowisko uruchomieniowe ani automatyczna synchronizacja profilu; pamięć, rejestr Windows i zapisy aplikacji poza folderem nie są chronione przez Paker Safe. Nie eksportuj na niezaufany lub współdzielony dysk. Puste foldery nie są zapisywane.
+
+EN: Choose **Import Portable package** and select a trusted EXE-containing folder and package label. Files are copied into PSafe2 without launching executables, deleting originals or changing the vault format. Select any contained file and **Export selected folder** to create a fresh plaintext folder containing only that package. No automatic execution, process isolation, profile synchronization or protection of external registry/files. Empty directories are not stored.

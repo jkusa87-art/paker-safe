@@ -1,5 +1,6 @@
 """Experimental v2: SQLite transaction container, authenticated encrypted chunks."""
 import hmac
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -176,6 +177,8 @@ class ChunkVault:
                 if len(items) >= MAX_ITEMS or not all(portable_name(x) for x in [*folder, p.name]):
                     raise VaultError("invalid_name" if len(items)<MAX_ITEMS else "size")
                 regular(p)
+                if p.resolve() in {self.path, *(Path(str(self.path)+suffix) for suffix in (".lock","-journal","-wal","-shm"))}:
+                    raise VaultError("self_import")
                 ident, size = uuid.uuid4().hex, 0
                 with p.open("rb") as f:
                     if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
@@ -208,20 +211,52 @@ class ChunkVault:
     def import_file(self, path):
         return self.import_files([path])[0]
 
-    def import_folder(self, root):
+    def _folder_entries(self, root, label):
         root = Path(root)
         if root.is_symlink() or (hasattr(root, "is_junction") and root.is_junction()) or not root.is_dir():
             raise VaultError("file")
-        def walk():
-            for directory, dirs, files in os.walk(root, followlinks=False, onerror=lambda e: (_ for _ in ()).throw(e)):
-                for name in dirs:
-                    p = Path(directory) / name
-                    if p.is_symlink() or (hasattr(p, "is_junction") and p.is_junction()):
-                        raise VaultError("file")
-                for name in files:
-                    p = Path(directory) / name
-                    yield p, [root.name, *p.relative_to(root).parts[:-1]]
-        return self._import(walk())
+        if not portable_name(label):
+            raise VaultError("invalid_name")
+        # Never import the active container, its lock or journal through a directory walk.
+        if self.path.is_relative_to(root.resolve()):
+            raise VaultError("self_import")
+        for directory, dirs, files in os.walk(root, followlinks=False, onerror=lambda e: (_ for _ in ()).throw(e)):
+            checkpoint("reading")
+            for name in dirs:
+                p = Path(directory) / name
+                if p.is_symlink() or (hasattr(p, "is_junction") and p.is_junction()):
+                    raise VaultError("file")
+            for name in files:
+                p = Path(directory) / name
+                yield p, [label, *p.relative_to(root).parts[:-1]]
+
+    def import_folder(self, root):
+        root = Path(root)
+        return self._import(self._folder_entries(root, root.name))
+
+    def import_portable(self, root, label):
+        """Store a trusted portable folder as encrypted files; never execute it."""
+        self._check()
+        if not portable_name(label):
+            raise VaultError("invalid_name")
+        for entry in self.items.values():
+            if entry["kind"] == "file":
+                top = (entry["folder"] or [entry["name"]])[0]
+                if top.casefold() == label.casefold():
+                    raise VaultError("duplicate_path")
+        entries, paths, dirs = [], set(), {}
+        has_exe = False
+        for p, folder in self._folder_entries(root, label):
+            if len(entries) + len(self.items) >= MAX_ITEMS:
+                raise VaultError("size")
+            regular(p)
+            parts = (*folder, p.name)
+            self._validate_export_path(parts, paths, dirs)
+            has_exe |= p.suffix.lower() == ".exe"
+            entries.append((p, folder))
+        if not has_exe:
+            raise VaultError("exe")
+        return self._import(entries)
 
     def _chunks(self, ident, entry):
         n = (entry["size"] + CHUNK - 1) // CHUNK
@@ -262,9 +297,10 @@ class ChunkVault:
         fd, tmp = tempfile.mkstemp(prefix=".paker-export-", dir=target.parent)
         try:
             with os.fdopen(fd, "wb") as f:
-                for _, plain in self._chunks(ident, entry):
-                    f.write(plain)
-                    checkpoint()
+                with closing(self._chunks(ident, entry)) as chunks:
+                    for _, plain in chunks:
+                        f.write(plain)
+                        checkpoint()
                 f.flush()
                 os.fsync(f.fileno())
             checkpoint("publishing")
@@ -272,21 +308,28 @@ class ChunkVault:
         finally:
             os.unlink(tmp)
 
-    def export_tree(self, parent):
-        """Export all file entries into a fresh directory, preserving relative paths."""
+    @staticmethod
+    def _validate_export_path(parts, paths, dirs):
+        if not parts or not all(portable_name(x) for x in parts):
+            raise VaultError("invalid_name")
+        normalized = tuple(x.casefold() for x in parts)
+        ancestors = {normalized[:n]: parts[:n] for n in range(1,len(normalized))}
+        if normalized in paths or normalized in dirs or ancestors.keys() & paths:
+            raise VaultError("duplicate_path")
+        if any(key in dirs and dirs[key] != value for key,value in ancestors.items()):
+            raise VaultError("duplicate_path")
+        paths.add(normalized)
+        dirs.update(ancestors)
+
+    def _export_entries(self, parent, entries):
         self._check()
-        files, paths, dirs = [], set(), set()
-        for ident, entry in self.items.items():
-            if entry["kind"] != "file":
-                continue
+        paths, dirs, files = set(), {}, []
+        for ident, entry in entries:
             parts = (*entry["folder"], entry["name"])
-            normalized = tuple(x.casefold() for x in parts)
-            ancestors = {normalized[:n] for n in range(1,len(normalized))}
-            if normalized in paths or normalized in dirs or ancestors & paths:
-                raise VaultError("duplicate_path")
-            paths.add(normalized)
-            dirs.update(ancestors)
+            self._validate_export_path(parts, paths, dirs)
             files.append((ident, parts))
+        if not files:
+            raise VaultError("empty")
         self.verify()
         root = Path(tempfile.mkdtemp(prefix="Paker-export-", dir=parent))
         try:
@@ -294,10 +337,29 @@ class ChunkVault:
                 dest = root.joinpath(*parts)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 self.export_file(ident,dest)
+            checkpoint("publishing")
             return root
         except BaseException:
             shutil.rmtree(root)
             raise
+
+    def export_tree(self, parent):
+        """Export all file entries into a fresh directory, preserving relative paths."""
+        self._check()
+        return self._export_entries(parent, ((i,e) for i,e in self.items.items() if e["kind"]=="file"))
+
+    def export_folder(self, ident, parent):
+        """Export only the selected entry's top-level folder into a fresh directory."""
+        self._check()
+        entry = self.items.get(ident)
+        if not entry or entry["kind"] != "file" or not entry["folder"]:
+            raise VaultError("select_folder")
+        label = entry["folder"][0]
+        selected = [(i,e) for i,e in self.items.items()
+                    if e["kind"]=="file" and e["folder"] and e["folder"][0].casefold()==label.casefold()]
+        if any(e["folder"][0] != label for _,e in selected):
+            raise VaultError("duplicate_path")
+        return self._export_entries(parent, selected)
 
     def add_app(self, path):
         self._check()
